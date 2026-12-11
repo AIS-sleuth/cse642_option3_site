@@ -1,0 +1,6 @@
+{
+  "dependencies": ["./backend"],
+  "graphs": {
+    "career_intake": "./backend/app/career/graph.py:graph"
+  }
+}

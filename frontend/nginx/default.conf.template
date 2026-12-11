@@ -1,0 +1,19 @@
+# Production: serve the built React app and pass /api to the backend service.
+# The nginx image fills in ${PORT} and ${BACKEND_URL} from the environment when the container starts.
+server {
+  listen ${PORT};
+  root /usr/share/nginx/html;
+
+  location /api/ {
+    proxy_pass ${BACKEND_URL};
+    proxy_ssl_server_name on;          # the backend is HTTPS on Cloud Run
+    proxy_set_header Host $proxy_host; # Cloud Run routes by host name: send the backend's, not ours
+    proxy_http_version 1.1;
+    proxy_buffering off;               # the chat streams its answer (server-sent events)
+    proxy_read_timeout 300s;
+  }
+
+  location / {
+    try_files $uri /index.html;        # React routes such as /coach
+  }
+}

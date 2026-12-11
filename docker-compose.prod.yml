@@ -1,0 +1,50 @@
+# Try the production images on your computer before you deploy them.
+#
+#   docker compose -f docker-compose.prod.yml up --build      open http://localhost:8080
+#   docker compose -f docker-compose.prod.yml down -v         stop and delete this database
+#
+# The same two images go to Cloud Run. Here the database is a local Postgres; in production it is Supabase.
+
+services:
+  db:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres # local only; the port is not published
+      POSTGRES_DB: postgres
+    volumes:
+      - db_prod_data:/var/lib/postgresql/data
+      - ./docker/db-init:/docker-entrypoint-initdb.d:ro
+      - ./supabase/migrations:/migrations:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  backend:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile.prod
+    env_file:
+      - path: backend/.env
+        required: false
+    environment:
+      DATABASE_URL: postgresql://postgres:postgres@db:5432/postgres
+    depends_on:
+      db:
+        condition: service_healthy
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile.prod
+    ports:
+      - "127.0.0.1:${PROD_PORT:-8080}:8080"
+    environment:
+      BACKEND_URL: http://backend:8080
+    depends_on:
+      - backend
+
+volumes:
+  db_prod_data:

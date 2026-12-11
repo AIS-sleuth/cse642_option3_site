@@ -1,0 +1,22 @@
+# Production image for Cloud Run. Build it from the repository root, so the sample jobs in data/ come along:
+#   docker build -f backend/Dockerfile.prod -t cse642-backend .
+# Local development still uses backend/Dockerfile (code mounted, --reload).
+FROM python:3.12-slim
+
+RUN pip install --no-cache-dir uv==0.5.11
+ENV UV_PROJECT_ENVIRONMENT=/opt/venv \
+    UV_LINK_MODE=copy \
+    PATH="/opt/venv/bin:$PATH" \
+    PYTHONUNBUFFERED=1 \
+    JOBS_DIR=/data/jobs \
+    PORT=8080
+
+WORKDIR /app
+COPY backend/pyproject.toml backend/uv.lock ./
+RUN uv sync --frozen --no-install-project --no-dev
+COPY backend/ .
+COPY data/ /data/
+
+EXPOSE 8080
+# Cloud Run tells the container which port to listen on in $PORT. No --reload in production.
+CMD ["sh", "-c", "exec uvicorn app.main:app --host 0.0.0.0 --port ${PORT}"]

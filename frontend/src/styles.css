@@ -1,0 +1,77 @@
+@import url("https://fonts.googleapis.com/css2?family=Newsreader:opsz,wght@6..72,400;6..72,600&family=Instrument+Sans:wght@400;500&display=swap");
+
+:root {
+  --paper: #f6f1e8;
+  --ink: #1f2a2e;
+  --muted: #5d6a6e;
+  --accent: #b4532a;
+  --rule: #d9d0bf;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--paper); color: var(--ink); font-family: "Instrument Sans", Georgia, sans-serif; line-height: 1.6; }
+.page { max-width: 720px; margin: 0 auto; padding: 4rem 1.5rem 6rem; }
+nav { display: flex; justify-content: space-between; font-size: 0.95rem; color: var(--muted); }
+nav a { color: inherit; text-decoration: none; border-bottom: 1px solid var(--rule); }
+h1 { font-family: "Newsreader", Georgia, serif; font-weight: 600; font-size: clamp(2.2rem, 6vw, 3.4rem); line-height: 1.1; margin: 4rem 0 1rem; letter-spacing: -0.01em; }
+.intro { font-size: 1.15rem; color: var(--muted); max-width: 34em; }
+h2 { font-family: "Newsreader", Georgia, serif; font-weight: 400; font-size: 1.1rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); margin: 4rem 0 1rem; }
+.skill { border-top: 1px solid var(--rule); padding: 1.1rem 0; display: grid; grid-template-columns: 11rem 1fr; gap: 1rem; }
+.skill strong { font-family: "Newsreader", Georgia, serif; font-size: 1.15rem; }
+.cta { display: inline-block; margin-top: 3rem; padding: 0.7rem 1.4rem; background: var(--accent); color: #fff; text-decoration: none; border-radius: 2px; }
+textarea { width: 100%; font: inherit; padding: 0.8rem; border: 1px solid var(--rule); background: #fff; }
+button { margin-top: 0.6rem; padding: 0.5rem 1.1rem; font: inherit; background: var(--ink); color: #fff; border: 0; cursor: pointer; }
+@media (max-width: 560px) { .skill { grid-template-columns: 1fr; gap: 0.2rem; } }
+
+/* Career Companion (/coach): a left panel of sections, then the open section. */
+.coach { display: grid; grid-template-columns: 15rem 1fr; min-height: 100vh; }
+.coach-nav { border-right: 1px solid var(--rule); padding: 2rem 1.2rem; position: sticky; top: 0; align-self: start; height: 100vh; display: flex; flex-direction: column; gap: 0.4rem; }
+.coach-home { color: var(--muted); text-decoration: none; font-size: 0.9rem; }
+.coach-brand { font-family: "Newsreader", Georgia, serif; font-size: 1.35rem; font-weight: 600; margin: 1.2rem 0 1rem; }
+.coach-nav nav { display: flex; flex-direction: column; gap: 0.2rem; }
+.coach-tab { margin: 0; text-align: left; background: transparent; color: var(--ink); padding: 0.55rem 0.8rem; border-left: 3px solid transparent; display: flex; justify-content: space-between; align-items: baseline; }
+.coach-tab:hover:not(:disabled) { background: #fff; }
+.coach-tab.is-active { border-left-color: var(--accent); background: #fff; font-weight: 500; }
+.coach-tab:disabled { color: var(--muted); opacity: 0.6; cursor: not-allowed; }
+.coach-tab small { font-size: 0.72rem; }
+.coach-meta { margin-top: auto; font-size: 0.8rem; color: var(--muted); word-break: break-all; }
+.coach-main { padding: 2rem 2.5rem 6rem; max-width: 52rem; }
+.coach-main h1 { margin-top: 1rem; }
+.coach-main h2 { margin-top: 2.5rem; }
+.coach-card { margin-top: 2rem; padding: 1.2rem 1.4rem; background: #fff; border: 1px solid var(--rule); }
+.coach-card h2 { margin-top: 0; }
+.coach-card p { margin: 0.3rem 0; }
+.coach-input, .coach-main select { width: 100%; font: inherit; padding: 0.6rem; border: 1px solid var(--rule); background: #fff; margin-top: 0.4rem; }
+.coach-field { border: 1px solid var(--rule); padding: 0.8rem 1rem 1rem; margin: 1.4rem 0; display: flex; flex-direction: column; gap: 0.3rem; }
+.coach-field legend { color: var(--muted); font-size: 0.9rem; padding: 0 0.3rem; }
+.coach-list { list-style: none; padding: 0; margin: 0; }
+.coach-list li { display: flex; justify-content: space-between; gap: 1rem; align-items: center; border-top: 1px solid var(--rule); padding: 0.6rem 0; }
+.coach-quiet { background: transparent; color: var(--accent); border: 1px solid var(--rule); margin: 0; }
+.coach-table { overflow-x: auto; }
+.coach-table table { border-collapse: collapse; width: 100%; }
+.coach-table th, .coach-table td { text-align: left; padding: 0.5rem 0.6rem; border-top: 1px solid var(--rule); vertical-align: top; }
+.coach-privacy { background: #fff; border-left: 3px solid var(--accent); padding: 0.8rem 1rem; }
+.coach-note { color: var(--muted); font-size: 0.95rem; }
+.coach-busy { color: var(--muted); }
+.coach-error { color: #a33; }
+.coach-ok { color: #276738; }
+@media (max-width: 720px) {
+  .coach { grid-template-columns: 1fr; }
+  .coach-nav { position: static; height: auto; border-right: 0; border-bottom: 1px solid var(--rule); padding: 1rem; }
+  .coach-nav nav { flex-direction: row; flex-wrap: wrap; }
+  .coach-brand { margin: 0.4rem 0; }
+  .coach-meta { margin-top: 0.4rem; }
+  .coach-main { padding: 1.2rem 1rem 4rem; }
+}
+.coach-flags { border-left: 3px solid #a33; background: #fff6f4; padding: 0.7rem 1rem; margin: 1rem 0; }
+.coach-flags ul { margin: 0.3rem 0; }
+.coach-diff { white-space: pre-wrap; background: var(--paper); border: 1px solid var(--rule); padding: 0.8rem; font-size: 0.9rem; }
+.coach-diff .is-added { background: #e6f2e3; }
+.coach-rounds { color: var(--muted); font-size: 0.9rem; margin: 0.3rem 0 0.8rem; }
+.coach-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.coach-actions button { margin: 0; }
+.coach-banner { display: flex; justify-content: space-between; align-items: center; gap: 1rem; background: #fff; border: 1px solid var(--rule); border-left: 3px solid var(--accent); padding: 0.6rem 1rem; margin-bottom: 1rem; }
+.coach-banner button { margin: 0; }
+.coach-question { font-family: "Newsreader", Georgia, serif; font-size: 1.25rem; }
+.coach-score { font-family: "Newsreader", Georgia, serif; font-size: 2rem; margin: 0; }
+.coach-file { display: inline-block; padding: 0.5rem 1.1rem; cursor: pointer; }
+.coach-file input { display: none; }

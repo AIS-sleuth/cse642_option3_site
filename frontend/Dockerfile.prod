@@ -1,0 +1,17 @@
+# Production image: build the React app once, then serve it with nginx.
+# Local development still uses frontend/Dockerfile (the Vite dev server).
+FROM node:22-alpine AS build
+WORKDIR /app
+COPY package.json package-lock.json ./
+RUN npm ci
+COPY . .
+RUN npm run build
+
+FROM nginx:1.27-alpine
+COPY nginx/default.conf.template /etc/nginx/templates/default.conf.template
+COPY --from=build /app/dist /usr/share/nginx/html
+# Cloud Run sets PORT; BACKEND_URL is the backend service's https://...run.app address.
+ENV PORT=8080 BACKEND_URL=http://backend:8080
+# Only fill in these two, so nginx's own $variables stay as they are.
+ENV NGINX_ENVSUBST_FILTER="^(PORT|BACKEND_URL)$"
+EXPOSE 8080

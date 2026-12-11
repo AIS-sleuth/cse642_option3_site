@@ -1,0 +1,12 @@
+# Used by backend/Dockerfile.prod (its build context is the repository root). Keeps keys and
+# local files out of the production image.
+**/.env
+**/.env.*
+!**/.env.example
+**/.venv
+**/__pycache__
+**/node_modules
+frontend
+.git
+supabase/.temp
+samples
