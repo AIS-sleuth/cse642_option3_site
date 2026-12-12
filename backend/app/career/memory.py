@@ -37,6 +37,9 @@ def recall(state: CareerState, runtime: Runtime[CoachContext]) -> dict:
         update["approved_resumes"] = resumes
     if cards:
         update["scorecards"] = cards
+    story_sets = {i.key.split(":", 1)[1]: i.value for i in store.search(NAMESPACE, limit=500) if i.key.startswith("stories:")}
+    if story_sets:
+        update["story_sets"] = story_sets
     return update
 
 
@@ -51,6 +54,8 @@ def remember(state: CareerState, runtime: Runtime[CoachContext]) -> dict:
         store.put(NAMESPACE, f"resume:{job_id}", resume)
     for job_id, card in (state.get("scorecards") or {}).items():
         store.put(NAMESPACE, f"interview:{job_id}", card)
+    for job_id, story_set in (state.get("story_sets") or {}).items():
+        store.put(NAMESPACE, f"stories:{job_id}", story_set)
     return {}
 
 

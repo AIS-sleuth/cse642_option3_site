@@ -17,6 +17,7 @@ const SECTIONS = [
   { id: "profile", label: "Profile" },
   { id: "jobs", label: "Jobs & Roles" },
   { id: "resume", label: "Resume" },
+  { id: "stories", label: "STAR stories" },
   { id: "interview", label: "Interview" },
   { id: "settings", label: "Settings" },
 ];
@@ -133,6 +134,9 @@ export default function Coach() {
   const [asking, setAsking] = useState(null);
   const [interviewAnswer, setInterviewAnswer] = useState("");
   const [scorecard, setScorecard] = useState(null);
+  const [storyJobId, setStoryJobId] = useState("");
+  const [storySets, setStorySets] = useState({}); // job_id -> {job, needs, stories, created}
+  const [storyMsg, setStoryMsg] = useState("");
   const [dataMsg, setDataMsg] = useState("");
 
   const chosenModel = custom.trim() || model;
@@ -288,6 +292,38 @@ export default function Coach() {
     } catch {
       setDataMsg("That file is not a Career Companion export.");
     }
+  }
+
+  // STAR stories: brainstorming drafts for one job's 3 greatest needs.
+  useEffect(() => {
+    if (!threadId) return;
+    fetch(`/api/stories?thread_id=${encodeURIComponent(threadId)}`)
+      .then((r) => (r.ok ? r.json() : Promise.reject()))
+      .then((data) => setStorySets(data.story_sets || {}))
+      .catch(() => {});
+  }, [threadId]);
+
+  async function writeStories() {
+    setStoryMsg("");
+    const data = await post("/api/stories", { thread_id: threadId, job_id: storyJobId });
+    if (!data) return;
+    setStorySets(data.story_sets || {});
+    if (data.usage) setLastRun({ ...data.usage, model: chosenModel });
+    if (!data.story_set?.stories?.length) setStoryMsg("No needs found in that job description. Try another job, or a model instead of the Offline demo.");
+  }
+
+  function openStories(jobId) {
+    setStoryJobId(jobId);
+    setSection("stories");
+  }
+
+  function storyText(set) {
+    const head = `STAR stories for ${set.job.title}${set.job.company ? `, ${set.job.company}` : ""}`;
+    return [head, ...set.stories.map((st) => [
+      `\nNeed ${st.rank}: ${st.need}`,
+      `Situation: ${st.situation}`, `Task: ${st.task}`, `Action: ${st.action}`, `Result: ${st.result}`,
+      `Resume line: ${st.resume_line}`,
+    ].join("\n"))].join("\n");
   }
 
   async function startResume() {
@@ -526,7 +562,10 @@ export default function Coach() {
                 {savedJobs.map((j) => (
                   <li key={j.job_id}>
                     <span><strong>{j.url ? <a href={j.url} target="_blank" rel="noreferrer">{j.title}</a> : j.title}</strong>{j.company ? `, ${j.company}` : ""}<br /><small>{j.skills.join(", ") || "no skills found"}{j.embedded ? "" : " · not embedded"}</small></span>
-                    <button className="coach-quiet" onClick={() => deleteJd(j.job_id)} aria-label={`Delete ${j.title}`}>Delete</button>
+                    <span>
+                      <button className="coach-quiet" disabled={!profile} onClick={() => openStories(j.job_id)} title={profile ? "" : "Build your profile first"}>STAR stories</button>
+                      <button className="coach-quiet" onClick={() => deleteJd(j.job_id)} aria-label={`Delete ${j.title}`}>Delete</button>
+                    </span>
                   </li>
                 ))}
               </ul>
@@ -586,6 +625,67 @@ export default function Coach() {
                 </ol>
               </>
             )}
+          </section>
+        )}
+
+        {section === "stories" && (
+          <section>
+            <h1>STAR stories</h1>
+            <p className="intro">
+              Pick a job. The coach finds its <strong>3 greatest needs</strong> and drafts, for each one, a STAR story
+              (Situation, Task, Action, Result) and a resume line that would answer it. They are brainstorming drafts:
+              they may go beyond your profile to remind you of work you forgot to mention. Fill in every [bracket] with
+              your real details, and keep only what is true.
+            </p>
+            {!profile ? (
+              <p>Build your profile first.</p>
+            ) : (
+              <>
+                <select className="coach-input" value={storyJobId} onChange={(e) => setStoryJobId(e.target.value)}>
+                  <option value="">Choose a job…</option>
+                  {[...savedJobs, ...roles.filter((r) => !savedJobs.some((j) => j.job_id === r.job_id))].map((j) => (
+                    <option key={j.job_id} value={j.job_id}>{j.title}{j.company ? `, ${j.company}` : ""}{storySets[j.job_id] ? " ✓" : ""}</option>
+                  ))}
+                </select>
+                <button disabled={busy || !storyJobId} onClick={writeStories}>{storySets[storyJobId] ? "Write new drafts" : "Write 3 STAR stories"}</button>
+                {chosenModel === "offline" && <p><small>Offline demo: fixed templates from the posting's top skills. Use a model for real drafts.</small></p>}
+              </>
+            )}
+            {storyMsg && <p role="status" className="coach-note">{storyMsg}</p>}
+            {storySets[storyJobId] && (() => {
+              const set = storySets[storyJobId];
+              return (
+                <>
+                  <h2>
+                    {set.job.url ? <a href={set.job.url} target="_blank" rel="noreferrer">{set.job.title}</a> : set.job.title}
+                    {set.job.company ? `, ${set.job.company}` : ""}{" "}
+                    <button className="coach-quiet" onClick={() => navigator.clipboard?.writeText(storyText(set))}>Copy all</button>
+                  </h2>
+                  {set.stories.map((st) => (
+                    <div className="coach-card" key={st.rank}>
+                      <h3>Need {st.rank}: {st.need}</h3>
+                      {st.why && <p><small>{st.why}</small></p>}
+                      <dl className="coach-star">
+                        <dt>Situation</dt><dd>{st.situation}</dd>
+                        <dt>Task</dt><dd>{st.task}</dd>
+                        <dt>Action</dt><dd>{st.action}</dd>
+                        <dt>Result</dt><dd>{st.result}</dd>
+                      </dl>
+                      <p>
+                        <strong>Resume line:</strong> {st.resume_line}{" "}
+                        <button className="coach-quiet" onClick={() => navigator.clipboard?.writeText(st.resume_line)}>Copy</button>
+                      </p>
+                      {st.recall && <p><small><strong>To remember a real example:</strong> {st.recall}</small></p>}
+                      {st.where && <p><small><strong>Might come from:</strong> {st.where}</small></p>}
+                      {st.new_skills?.length > 0 && (
+                        <p className="coach-note"><small>Not in your profile yet: {st.new_skills.join(", ")}. Add it to your profile if it is true for you.</small></p>
+                      )}
+                    </div>
+                  ))}
+                  <UsageLine run={lastRun} />
+                </>
+              );
+            })()}
           </section>
         )}
 

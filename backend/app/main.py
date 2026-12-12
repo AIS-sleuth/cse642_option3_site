@@ -428,6 +428,45 @@ def interview_state(thread_id: str) -> dict:
 
 # ---------- Session 12: carry your data to a new clone (Export / Import) ----------
 
+# ---------- STAR stories and resume lines for one saved job ----------
+
+
+class StoriesStart(BaseModel):
+    thread_id: str
+    job_id: str
+    model: str = "offline"
+    api_key: str = ""
+    embed_key: str = ""  # optional OpenRouter key used only for embeddings (Meaning match); never stored
+    owner: str = "me"
+
+
+def _job_with_text(job_id: str, owner: str) -> dict:
+    for job in [*job_store.store().list(owner), *job_store.load_jobs()]:
+        if job["job_id"] == job_id:
+            return {k: job.get(k) for k in ("job_id", "title", "company", "skills", "text", "url")}
+    raise HTTPException(404, "No saved job description with that id.")
+
+
+@app.post("/api/stories")
+def stories_start(req: StoriesStart) -> dict:
+    """Three STAR stories and three resume lines aimed at the job's 3 greatest needs. Drafts to brainstorm with."""
+    cfg = {"configurable": {"thread_id": req.thread_id}}
+    if not (coach_graph.get_state(cfg).values or {}).get("profile"):
+        raise HTTPException(400, "Build your profile first.")
+    job = _job_with_text(req.job_id, req.owner)
+    ctx = CoachContext(model=req.model, openrouter_api_key=req.api_key, embedding_api_key=req.embed_key, owner=req.owner)
+    _run(lambda: coach_graph.invoke({"request": "stories", "stories_job": job}, cfg, context=ctx), ctx)
+    sets = (coach_graph.get_state(cfg).values or {}).get("story_sets", {})
+    return {"thread_id": req.thread_id, "story_set": sets.get(req.job_id), "story_sets": sets, "usage": usage_summary(ctx)}
+
+
+@app.get("/api/stories")
+def stories_state(thread_id: str) -> dict:
+    """The story sets this thread has, one per job, to show again after a reload."""
+    values = coach_graph.get_state({"configurable": {"thread_id": thread_id}}).values or {}
+    return {"thread_id": thread_id, "story_sets": values.get("story_sets", {})}
+
+
 EXPORT_VERSION = 1
 
 
@@ -442,6 +481,7 @@ def export_data(owner: str = "me") -> dict:
         "jobs": [{k: j.get(k) for k in ("title", "company", "text")} for j in job_store.store().list(owner)],
         "approved_resumes": [v for k, v in items.items() if k.startswith("resume:")],
         "scorecards": [v for k, v in items.items() if k.startswith("interview:")],
+        "story_sets": [v for k, v in items.items() if k.startswith("stories:")],
     }
 
 
@@ -452,6 +492,7 @@ class ImportFile(BaseModel):
     jobs: list[dict] = []
     approved_resumes: list[dict] = []
     scorecards: list[dict] = []
+    story_sets: list[dict] = []
     owner: str = "me"
 
 
@@ -473,8 +514,11 @@ def import_data(data: ImportFile) -> dict:
         coach_store.put(NAMESPACE, f"resume:{r['job_id']}", r)
     for c in data.scorecards:
         coach_store.put(NAMESPACE, f"interview:{c['job_id']}", c)
+    for st in data.story_sets:
+        if (st.get("job") or {}).get("job_id"):
+            coach_store.put(NAMESPACE, f"stories:{st['job']['job_id']}", st)
     return {"jobs": saved, "approved_resumes": len(data.approved_resumes), "scorecards": len(data.scorecards),
-            "profile": bool(data.profile)}
+            "story_sets": len(data.story_sets), "profile": bool(data.profile)}
 
 
 class RecallTurn(BaseModel):

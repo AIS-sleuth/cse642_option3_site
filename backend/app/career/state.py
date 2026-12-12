@@ -86,7 +86,7 @@ class CareerState(TypedDict):
     target_roles: NotRequired[list[dict]]                      # rank_roles: TargetRole.model_dump(), best first
     training_plan: NotRequired[list[dict]]                     # stretch: TrainingStep.model_dump()
     # Session 11: what this run is for. The API sets it on every call ("intake" or "resume").
-    request: NotRequired[Literal["intake", "match", "resume", "interview"]]
+    request: NotRequired[Literal["intake", "match", "resume", "interview", "stories"]]
     # Session 11: resume optimizer (one JD at a time on this thread)
     resume_job: NotRequired[dict]                              # the saved JD being tailored to
     resume_original: NotRequired[str]                          # the resume before tailoring
@@ -107,3 +107,8 @@ class CareerState(TypedDict):
     interview_scorecard: NotRequired[dict]                     # the latest scorecard
     scorecards: Annotated[dict, merge_dicts]                   # job_id -> scorecard, kept for every job
     next_step: NotRequired[dict]                               # the supervisor's banner: text and section
+    # STAR stories and resume lines: brainstorming drafts for one saved job's 3 greatest needs
+    stories_job: NotRequired[dict]                             # the saved JD, with its text
+    story_needs: NotRequired[list[dict]]                       # pick_needs: need, why, skills; most important first
+    story_drafts: Annotated[dict, merge_dicts]                 # write_story runs in PARALLEL (Send): rank -> draft
+    story_sets: Annotated[dict, merge_dicts]                   # job_id -> {job, needs, stories, created}
