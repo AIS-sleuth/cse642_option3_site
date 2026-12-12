@@ -34,6 +34,7 @@ from .interview import ask_question, grade_answer, pick_question, route_after_gr
 from .memory import recall, remember, supervisor
 from .resume import review_resume, route_after_score, save_resume, score_resume, start_resume, write_resume
 from .state import CareerState, TargetRole, TrainingStep, UserProfile
+from .stories import collect_stories, fan_out_stories, pick_needs, write_story
 
 QUESTIONS = [
     ("name", "What's your name?"),
@@ -262,6 +263,19 @@ def interview_graph():
     return g.compile()
 
 
+def stories_graph():
+    """STAR stories and resume lines: pick the job's 3 greatest needs, draft one story and line per need in parallel."""
+    g = _section("stories")
+    g.add_node("pick_needs", pick_needs)
+    g.add_node("write_story", write_story)
+    g.add_node("collect_stories", collect_stories)
+    g.add_edge(START, "pick_needs")
+    g.add_conditional_edges("pick_needs", fan_out_stories, ["write_story", "collect_stories"])
+    g.add_edge("write_story", "collect_stories")  # collect_stories waits for EVERY write_story branch
+    g.add_edge("collect_stories", END)
+    return g.compile()
+
+
 APPENDED = ("intake_answers", "errors", "gap_results")  # the operator.add keys in CareerState
 
 
@@ -289,7 +303,7 @@ def as_node(subgraph):
     return node
 
 
-SECTIONS = {"intake": "profile", "match": "jobs", "resume": "resume", "interview": "interview"}
+SECTIONS = {"intake": "profile", "match": "jobs", "resume": "resume", "interview": "interview", "stories": "stories"}
 
 
 def route_section(state: CareerState) -> str:
@@ -313,12 +327,13 @@ def build_graph() -> StateGraph:
     g.add_node("jobs", as_node(jobs_graph()))
     g.add_node("resume", as_node(resume_graph()))
     g.add_node("interview", as_node(interview_graph()))
+    g.add_node("stories", as_node(stories_graph()))
     g.add_node("remember", remember)
     g.add_node("supervisor", supervisor)
     g.add_edge(START, "recall")
-    g.add_conditional_edges("recall", route_section, ["profile", "jobs", "resume", "interview"])
+    g.add_conditional_edges("recall", route_section, ["profile", "jobs", "resume", "interview", "stories"])
     g.add_conditional_edges("profile", after_profile, ["jobs", "remember"])
-    for name in ("jobs", "resume", "interview"):
+    for name in ("jobs", "resume", "interview", "stories"):
         g.add_edge(name, "remember")
     g.add_edge("remember", "supervisor")
     g.add_edge("supervisor", END)

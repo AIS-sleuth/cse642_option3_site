@@ -60,7 +60,11 @@ The first start takes a few minutes. Then open **http://localhost:5173/coach**.
    Indeed) won't read: paste the text for those. On the Google Cloud site this happens more often
    (LinkedIn asks cloud servers to sign in even when your laptop can read the same link).
 4. **Resume**: pick a job, tailor, read the flags, edit, approve.
-5. **Interview**: pick a job and answer five questions. Read your scorecard.
+5. **STAR stories**: pick a job (or press **STAR stories** next to a saved job). The coach finds the
+   job's 3 greatest needs and drafts a STAR story and a resume line for each, to help you brainstorm.
+   They may go beyond your profile to jog your memory: fill in every [bracket] with real details and
+   keep only what is true. Works with an OpenRouter or Anthropic key (Offline demo gives templates).
+6. **Interview**: pick a job and answer five questions. Read your scorecard.
 
 The banner at the top always suggests the next best step.
 
