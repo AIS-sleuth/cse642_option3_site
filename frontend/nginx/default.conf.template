@@ -10,7 +10,7 @@ server {
     proxy_set_header Host $proxy_host; # Cloud Run routes by host name: send the backend's, not ours
     proxy_http_version 1.1;
     proxy_buffering off;               # the chat streams its answer (server-sent events)
-    proxy_read_timeout 300s;
+    proxy_read_timeout 600s;           # matches the Cloud Run --timeout in deploy/cloudrun.sh
   }
 
   location / {
