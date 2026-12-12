@@ -2,7 +2,7 @@ import pytest
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.store.memory import InMemoryStore
 
-from app.career import jobs
+from app.career import jobs, resumes
 
 
 @pytest.fixture(autouse=True)
@@ -12,6 +12,7 @@ def fresh_job_store(monkeypatch):
     monkeypatch.delenv("DATABASE_URL", raising=False)
     store = jobs.MemoryStore()
     jobs.use_store(store)
+    resumes.use_store(resumes.MemoryStore())
     import app.main as main
     from app.career.graph import compile_with_memory
 
@@ -19,3 +20,4 @@ def fresh_job_store(monkeypatch):
     main.coach_graph = compile_with_memory(InMemorySaver(), main.coach_store)
     yield store
     jobs.use_store(None)
+    resumes.use_store(None)

@@ -51,8 +51,16 @@ button { margin-top: 0.6rem; padding: 0.5rem 1.1rem; font: inherit; background: 
 .coach-table th, .coach-table td { text-align: left; padding: 0.5rem 0.6rem; border-top: 1px solid var(--rule); vertical-align: top; }
 .coach-privacy { background: #fff; border-left: 3px solid var(--accent); padding: 0.8rem 1rem; }
 .coach-note { color: var(--muted); font-size: 0.95rem; }
-.coach-busy { color: var(--muted); }
+.coach-busy { color: var(--muted); position: sticky; top: 0; z-index: 5; background: var(--paper); padding: 0.4rem 0; margin: 0; display: flex; align-items: center; gap: 0.5rem; }
+.coach-busy::after { content: ""; position: absolute; left: 0; bottom: 0; height: 2px; width: 30%; background: var(--accent); animation: coach-slide 1.2s ease-in-out infinite; }
+.coach-progress { display: flex; align-items: center; gap: 0.5rem; color: var(--muted); font-size: 0.95rem; }
+.coach-spinner { width: 1rem; height: 1rem; flex: none; border: 2px solid var(--rule); border-top-color: var(--accent); border-radius: 50%; animation: coach-spin 0.8s linear infinite; }
+@keyframes coach-spin { to { transform: rotate(360deg); } }
+@keyframes coach-slide { 0% { left: 0; } 50% { left: 70%; } 100% { left: 0; } }
+@media (prefers-reduced-motion: reduce) { .coach-spinner, .coach-busy::after { animation-duration: 3s; } }
 .coach-error { color: #a33; }
+.coach-alert { border: 1px solid #e3b5b5; background: #fdf3f3; border-radius: 4px; padding: 0.6rem 0.9rem; margin: 0.6rem 0; }
+.coach-alert p { margin: 0.2rem 0; }
 .coach-ok { color: #276738; }
 @media (max-width: 720px) {
   .coach { grid-template-columns: 1fr; }
@@ -88,3 +96,10 @@ button { margin-top: 0.6rem; padding: 0.5rem 1.1rem; font: inherit; background: 
 .coach-star { display: grid; grid-template-columns: max-content 1fr; gap: 0.3rem 0.8rem; margin: 0.6rem 0; }
 .coach-star dt { font-weight: 600; }
 .coach-star dd { margin: 0; }
+
+/* Multiple resumes */
+.coach-upload { display: block; margin: 0.8rem 0; }
+.coach-pick { display: block; margin: 0.5rem 0; }
+.coach-current { margin-left: 0.5rem; padding: 0.05rem 0.45rem; border-radius: 999px; font-size: 0.75rem; font-weight: 600; background: var(--accent, #2f6f4f); color: #fff; white-space: nowrap; }
+.coach-compare summary { cursor: pointer; color: var(--accent); }
+.coach-compare ol { margin: 0.2rem 0 0; padding-left: 1.2rem; }

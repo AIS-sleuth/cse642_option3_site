@@ -48,7 +48,7 @@ def test_offline_gives_three_star_stories_and_resume_lines():
 
 def fake_model(calls):
     """Needs first, then one story per need. Records each call, as a real model's usage would."""
-    def complete_json(system, user, ctx):
+    def complete_json(system, user, ctx, temperature=0):
         calls.append(system)
         if system == stories.NEEDS_SYSTEM:
             return {"needs": [

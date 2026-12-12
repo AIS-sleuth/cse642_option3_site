@@ -84,7 +84,8 @@ def fan_out_stories(state: CareerState) -> list[Send] | str:
     needs = state.get("story_needs") or []
     if not needs:
         return "collect_stories"
-    resume = (state.get("resume_text") or "").strip() or profile_text(state.get("profile") or {})
+    chosen = (state.get("chosen_resume") or {}).get("text", "").strip()  # a saved resume picked for this job
+    resume = chosen or (state.get("resume_text") or "").strip() or profile_text(state.get("profile") or {})
     return [
         Send("write_story", {"job": state["stories_job"], "need": need, "rank": i, "profile": state.get("profile") or {}, "resume": resume})
         for i, need in enumerate(needs, start=1)
@@ -119,7 +120,7 @@ def write_story(task: StoryTask, runtime: Runtime[CoachContext]) -> dict:
             f"THE PERSON'S PROFILE:\n{profile_text(task['profile'])}\n\n"
             f"THEIR RESUME:\n{task['resume'][:MAX_RESUME]}"
         )
-        data = complete_json(STORY_SYSTEM, prompt, ctx)
+        data = complete_json(STORY_SYSTEM, prompt, ctx, temperature=0.8)  # "Write new drafts" gives new ideas
         data = data if isinstance(data, dict) else {}
         draft = {k: str(data.get(k, "")).strip() for k in ("situation", "task", "action", "result", "resume_line", "recall", "where")}
     draft.update(rank=task["rank"], need=need["need"], why=need.get("why", ""), new_skills=new_skills(draft, task))
@@ -144,6 +145,7 @@ def collect_stories(state: CareerState) -> dict:
         "job": {k: job.get(k) for k in ("job_id", "title", "company", "url")},
         "needs": needs,
         "stories": drafts,
+        "resume": (state.get("chosen_resume") or {}).get("name", ""),  # which saved resume it started from
         "created": datetime.now(timezone.utc).isoformat(timespec="seconds"),
     }
     return {"story_sets": {job["job_id"]: story_set}}

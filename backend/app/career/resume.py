@@ -88,7 +88,8 @@ def fact_check(draft: str, state: CareerState, ctx: CoachContext) -> list[str]:
 
 def start_resume(state: CareerState) -> dict:
     """Reset the resume keys for this JD. resume_rounds has ONE writer at a time, so no reducer: we replace it."""
-    original = state.get("resume_text", "").strip() or profile_text(state.get("profile") or {})
+    chosen = (state.get("chosen_resume") or {}).get("text", "").strip()  # a saved resume picked for this job
+    original = chosen or state.get("resume_text", "").strip() or profile_text(state.get("profile") or {})
     return {
         "resume_original": original,
         "resume_draft": original,

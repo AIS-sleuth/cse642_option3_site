@@ -14,13 +14,16 @@ import { useEffect, useState } from "react";
 // model needs a key and none is set, a prompt at the top of the page asks for it (or offers Offline demo).
 
 const SECTIONS = [
-  { id: "profile", label: "Profile" },
-  { id: "jobs", label: "Jobs & Roles" },
-  { id: "resume", label: "Resume" },
-  { id: "stories", label: "STAR stories" },
-  { id: "interview", label: "Interview" },
+  { id: "profile", label: "1. Create Profile from Resume" },
+  { id: "resumes", label: "2. Select & Confirm Profile" },
+  { id: "jobs", label: "3. Match Profile to Roles" },
+  { id: "resume", label: "4. Update Resume for Role" },
+  { id: "stories", label: "5. STAR for Interview & Update Resume" },
+  { id: "interview", label: "6. Interview Prep" },
   { id: "settings", label: "Settings" },
 ];
+// Short names for the top banner: when the suggested step jumps past the next page, it reads "Skip to Tailoring".
+const STEP_NAMES = { profile: "Profile", resumes: "Confirm Profile", jobs: "Matching", resume: "Tailoring", stories: "STAR stories", interview: "Interview Prep" };
 const THREAD_KEY = "career-companion-thread";
 
 // API keys live in the browser tab's sessionStorage: they survive a refresh or a code reload, and the
@@ -113,9 +116,11 @@ export default function Coach() {
   const [jdLink, setJdLink] = useState(""); // optional web link for the pasted JD, kept in its text
   const [savedJobs, setSavedJobs] = useState([]);
   const [jobMsg, setJobMsg] = useState("");
+  const [linkError, setLinkError] = useState(null); // {host, why}: why Read from link failed // why Read from link failed, shown under the link box
   const [notes, setNotes] = useState([]);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [uploading, setUploading] = useState(""); // what a slow step (upload, Read from link) is doing, shown next to its control
   const [checkingKey, setCheckingKey] = useState(false);
   const [keyCheck, setKeyCheck] = useState(null);
   const [embedKey, setEmbedKey] = useState(() => tabGet(KEY_STORE.meaning)); // optional OpenRouter key, only for Meaning match embeddings
@@ -137,6 +142,16 @@ export default function Coach() {
   const [storyJobId, setStoryJobId] = useState("");
   const [storySets, setStorySets] = useState({}); // job_id -> {job, needs, stories, created}
   const [storyMsg, setStoryMsg] = useState("");
+  const [cvs, setCvs] = useState([]);               // saved resumes (no text): resume_id, name, filename, skills
+  const [cvMsg, setCvMsg] = useState("");
+  const [profileUploadMsg, setProfileUploadMsg] = useState("");
+  const [cvPaste, setCvPaste] = useState("");
+  const [cvName, setCvName] = useState("");
+  const [cvRename, setCvRename] = useState(null);   // {resume_id, name} while renaming
+  const [bestResumes, setBestResumes] = useState({}); // job_id -> {resume_id, name, coverage}
+  const [profileResumeId, setProfileResumeId] = useState(""); // the saved resume the profile was built from
+  const [resumeFromId, setResumeFromId] = useState(""); // saved resume to tailor ("" = the profile's)
+  const [storyResumeId, setStoryResumeId] = useState("");
   const [dataMsg, setDataMsg] = useState("");
 
   const chosenModel = custom.trim() || model;
@@ -154,6 +169,7 @@ export default function Coach() {
     remember(data.thread_id);
     setQuestion(data.question || "");
     setProfile(data.profile && Object.keys(data.profile).length ? data.profile : null);
+    setProfileResumeId(data.profile_resume_id || "");
     setRoles(data.target_roles || []);
     setPlan(data.training_plan || []);
     setNotes(data.errors || []);
@@ -161,6 +177,7 @@ export default function Coach() {
     if (data.approved_resumes) setApproved(data.approved_resumes);
     if (data.scorecards) setScorecards(data.scorecards);
     if (data.next_step) setNextStep(data.next_step);
+    if (data.best_resumes) setBestResumes(data.best_resumes);
   }
 
   function applyInterview(data) {
@@ -187,10 +204,119 @@ export default function Coach() {
 
   function loadJobs() {
     fetch("/api/jobs").then((r) => r.json()).then((d) => setSavedJobs(d.jobs || [])).catch(() => {});
+    loadResumes();
+  }
+
+  // ---------- Multiple resumes: stored in Postgres (local or Supabase), matched to each role ----------
+  function loadResumes() {
+    fetch("/api/resumes").then((r) => r.json()).then((d) => setCvs(d.resumes || [])).catch(() => {});
+  }
+
+  // Score the saved resumes against the current roles again whenever either changes (upload, rename,
+  // delete, new match), so the Best resume column never shows an old result. Word match: no tokens.
+  const cvKey = cvs.map((cv) => `${cv.resume_id}:${cv.name}`).join("|");
+  const roleKey = roles.map((ro) => ro.job_id).join("|");
+  useEffect(() => {
+    if (!cvs.length || !roles.length) return;
+    fetch("/api/resumes/best", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ roles }) })
+      .then((r) => r.json()).then((d) => d.best_resumes && setBestResumes(d.best_resumes)).catch(() => {});
+  }, [cvKey, roleKey]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  function asBase64(file) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result).split(",", 2)[1] || "");
+      reader.onerror = () => reject(reader.error);
+      reader.readAsDataURL(file);
+    });
+  }
+
+  async function uploadResumes(files) {
+    const list = Array.from(files || []);
+    if (!list.length) return;
+    setCvMsg("");
+    const done = [];
+    const failed = [];
+    for (const [i, file] of list.entries()) {
+      setUploading(`Reading ${file.name} and finding its skills${list.length > 1 ? ` (${i + 1} of ${list.length})` : ""}…`);
+      const data = await post("/api/resumes", { filename: file.name, data_b64: await asBase64(file) });
+      if (data) done.push(data.name); else failed.push(file.name);
+    }
+    setUploading("");
+    loadResumes();
+    setCvMsg([done.length && `Saved: ${done.join(", ")}.`, failed.length && `Not saved: ${failed.join(", ")} (see the message above).`].filter(Boolean).join(" "));
+  }
+
+  async function pasteResume() {
+    const data = await post("/api/resumes", { text: cvPaste, name: cvName });
+    if (!data) return;
+    setCvPaste(""); setCvName("");
+    setCvMsg(`Saved: ${data.name}.`);
+    loadResumes();
+  }
+
+  async function renameResume() {
+    const r = await fetch(`/api/resumes/${cvRename.resume_id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: cvRename.name }) });
+    if (!r.ok) { setError((await r.json()).detail || "Could not rename."); return; }
+    setCvRename(null);
+    loadResumes();
+  }
+
+  async function deleteResume(id) {
+    await fetch(`/api/resumes/${id}`, { method: "DELETE" });
+    if (resumeFromId === id) setResumeFromId("");
+    if (storyResumeId === id) setStoryResumeId("");
+    loadResumes();
+  }
+
+  // Profile tab upload: the file is read on the server, kept in Resumes too, and its text fills the box to check.
+  async function profileUpload(file) {
+    if (!file) return;
+    setProfileUploadMsg("");
+    setUploading(`Reading ${file.name} and finding its skills…`);
+    const saved = await post("/api/resumes", { filename: file.name, data_b64: await asBase64(file) });
+    if (!saved) { setUploading(""); return; }
+    const r = await fetch(`/api/resumes/${saved.resume_id}`);
+    setUploading("");
+    if (!r.ok) return;
+    setResume((await r.json()).text);
+    loadResumes();
+    setProfileUploadMsg(`Read ${file.name} (also saved under Select & Confirm Profile as "${saved.name}"). Check the text below, then press Build my profile.`);
+  }
+
+  async function useForProfile(id) {
+    const r = await fetch(`/api/resumes/${id}`);
+    if (!r.ok) return;
+    const cv = await r.json();
+    setResume(cv.text);
+    setMode("resume");
+    await send({ resume_text: cv.text }); // stays on Select & Confirm Profile: the Current profile tag moves here
+  }
+
+  // Tailoring and STAR stories start from the best saved resume for the chosen job (you can switch).
+  useEffect(() => { setResumeFromId(bestResumes[resumeJobId]?.resume_id || ""); }, [resumeJobId]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { setStoryResumeId(bestResumes[storyJobId]?.resume_id || ""); }, [storyJobId]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  function resumeLink(id, name) { // opens the saved resume's text in a new tab
+    return <a href={`/api/resumes/${encodeURIComponent(id)}/text`} target="_blank" rel="noreferrer" title="Open this resume's text in a new tab">{name}</a>;
+  }
+
+  function resumePicker(value, onChange, jobId) { // a plain function, not a component: no remount on each render
+    if (!cvs.length) return null;
+    const best = bestResumes[jobId]?.resume_id;
+    return (
+      <label className="coach-pick">
+        Start from:{" "}
+        <select className="coach-input" value={value} onChange={(e) => onChange(e.target.value)}>
+          <option value="">The resume in my profile</option>
+          {cvs.map((cv) => <option key={cv.resume_id} value={cv.resume_id}>{cv.name}{cv.resume_id === best ? " ★ best for this job" : ""}</option>)}
+        </select>
+      </label>
+    );
   }
 
   useEffect(() => tabSet(KEY_STORE.main, apiKey.trim()), [apiKey]);
-  // A new kind of key picks its default model: Claude Opus 5.5 (Anthropic) or free Gemma 4 (OpenRouter).
+  // A new kind of key picks its default model: Claude Opus 5.5 (Anthropic) or Gemini 3.5 Flash Lite (OpenRouter).
   useEffect(() => {
     const next = modelForKey(apiKey, chosenModel);
     if (next) { setCustom(""); setModel(next); }
@@ -285,7 +411,7 @@ export default function Coach() {
     try {
       const data = await post("/api/import", JSON.parse(await file.text()));
       if (!data) return;
-      setDataMsg(`Imported: profile ${data.profile ? "yes" : "no"}, ${data.jobs} jobs, ${data.approved_resumes} resumes, ${data.scorecards} scorecards.`);
+      setDataMsg(`Imported: profile ${data.profile ? "yes" : "no"}, ${data.jobs} jobs, ${data.approved_resumes} resumes, ${data.scorecards} scorecards, ${data.resumes ?? 0} saved resumes.`);
       loadJobs();
       startOver("resume");
       await recallSession();
@@ -305,7 +431,7 @@ export default function Coach() {
 
   async function writeStories() {
     setStoryMsg("");
-    const data = await post("/api/stories", { thread_id: threadId, job_id: storyJobId });
+    const data = await post("/api/stories", { thread_id: threadId, job_id: storyJobId, resume_id: storyResumeId });
     if (!data) return;
     setStorySets(data.story_sets || {});
     if (data.usage) setLastRun({ ...data.usage, model: chosenModel });
@@ -328,7 +454,7 @@ export default function Coach() {
 
   async function startResume() {
     setResumeMsg("");
-    const data = await post("/api/resume/start", { thread_id: threadId, job_id: resumeJobId });
+    const data = await post("/api/resume/start", { thread_id: threadId, job_id: resumeJobId, resume_id: resumeFromId });
     if (data) applyResume(data);
   }
 
@@ -353,21 +479,34 @@ export default function Coach() {
   // Read one posting from its link (backend fetches that one page); the user checks it, then saves.
   async function readFromLink() {
     setBusy(true);
+    let host = "the job site";
+    try { host = new URL(jdLink.trim()).hostname; } catch { /* keep the default */ }
+    setUploading(`Reading the posting from ${host}…`);
     setJobMsg("");
+    setLinkError(null);
     setError("");
+    const stop = new AbortController();
+    const timer = setTimeout(() => stop.abort(), 60000);
     try {
       const r = await fetch("/api/jobs/fetch", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ url: jdLink.trim() }),
+        signal: stop.signal,
       });
-      const data = await r.json();
-      if (!r.ok) throw new Error(data.detail || r.statusText);
+      let data = {};
+      try { data = await r.json(); } catch { /* a proxy error page, not JSON */ }
+      if (!r.ok) throw new Error(data.detail || `the server answered ${r.status} ${r.statusText}`.trim());
       setJd(data.text);
       setJobMsg("Read the posting. Check the text below (trim anything that is not the job), then press Save this job.");
     } catch (e) {
-      setJobMsg(String(e.message || e));
+      const why = e.name === "AbortError" ? `${host} took longer than a minute to answer.`
+        : e instanceof TypeError ? "The app's server could not be reached. Is the stack running?"
+        : String(e.message || e);
+      setLinkError({ host, why });
     } finally {
+      clearTimeout(timer);
+      setUploading("");
       setBusy(false);
     }
   }
@@ -427,6 +566,7 @@ export default function Coach() {
     remember(null);
     setQuestion("");
     setProfile(null);
+    setProfileResumeId("");
     setRoles([]);
     setPlan([]);
     setNotes([]);
@@ -495,24 +635,114 @@ export default function Coach() {
         )}
         {nextStep && (
           <div className="coach-banner" role="status">
-            <span><strong>Next:</strong> {nextStep.text}</span>
+            <span><strong>{(() => {
+              const order = SECTIONS.map((x) => x.id);
+              const skips = order.indexOf(nextStep.section) > order.indexOf(section) + 1;
+              return skips ? `Skip to ${STEP_NAMES[nextStep.section] || "next step"}:` : "Next:";
+            })()}</strong> {nextStep.text}</span>
             {nextStep.section !== section && <button className="coach-quiet" onClick={() => setSection(nextStep.section)}>Go</button>}
           </div>
         )}
-        {busy && <p className="coach-busy" role="status">Working…</p>}
+        {busy && <p className="coach-busy" role="status"><span className="coach-spinner" aria-hidden="true" />{uploading || "Working…"}</p>}
         {error && <p className="coach-error" role="alert">{error}</p>}
+
+        {section === "resumes" && (
+          <section>
+            <h1>2. Select & Confirm Profile</h1>
+            <p className="intro">
+              Keep several resumes, for example one per kind of role, and press <strong>Use for my profile</strong> on
+              the one your profile should come from. Each is stored in your own database
+              (Postgres locally, Supabase online) and matched against your jobs: Match Profile to Roles shows the best resume
+              for each role, and Update Resume for Role and the STAR stories page start from it.
+            </p>
+            <label className="coach-upload">
+              <strong>Upload resumes</strong> (PDF, Word .docx, .txt or .md; you can pick several){" "}
+              <input type="file" multiple accept=".pdf,.docx,.txt,.md" disabled={busy} onChange={(e) => { uploadResumes(e.target.files); e.target.value = ""; }} />
+            </label>
+            {uploading && <p className="coach-progress" role="status"><span className="coach-spinner" aria-hidden="true" />{uploading}</p>}
+            <details>
+              <summary>…or paste one</summary>
+              <input className="coach-input" value={cvName} onChange={(e) => setCvName(e.target.value)} placeholder="Name, e.g. Release engineer" aria-label="Resume name" />
+              <textarea rows={8} value={cvPaste} onChange={(e) => setCvPaste(e.target.value)} placeholder="Paste the whole resume" />
+              <button disabled={busy || cvPaste.trim().length < 100} onClick={pasteResume}>Save this resume</button>
+            </details>
+            {cvMsg && <p role="status" className="coach-note">{cvMsg}</p>}
+            {profile ? (
+              <div className="coach-card">
+                <h2>Confirm your profile</h2>
+                <p><strong>{profile.name || "Your profile"}</strong>{profile.current_role ? `, ${profile.current_role}` : ""}{profile.years_experience ? `, ${profile.years_experience} years` : ""}</p>
+                <p>Built from: <strong>{cvs.some((cv) => cv.resume_id === profileResumeId) ? resumeLink(profileResumeId, cvs.find((cv) => cv.resume_id === profileResumeId).name) : "pasted text or the questions"}</strong></p>
+                <p>Skills: {profile.skills.map((sk) => sk.name).join(", ") || "none yet"}</p>
+                <p><small>Not the right one? Press <strong>Use for my profile</strong> on another resume below.</small></p>
+                <button disabled={busy} onClick={() => setSection("jobs")}>3. Match Profile to Roles →</button>
+              </div>
+            ) : (
+              <p className="coach-note">No profile yet. Build one in <button type="button" className="coach-link" onClick={() => setSection("profile")}>1. Create Profile from Resume</button>{cvs.length > 0 ? <>, or press <strong>Use for my profile</strong> on a saved resume below.</> : "."}</p>
+            )}
+            <h2>Saved resumes</h2>
+            {profile && cvs.length > 0 && !cvs.some((cv) => cv.resume_id === profileResumeId) && (
+              <p><small>Your current profile did not come from one of these saved resumes (it came from pasted text you changed, or from the questions). Press <strong>Use for my profile</strong> to switch.</small></p>
+            )}
+            {cvs.length > 0 ? (
+              <ul className="coach-list">
+                {cvs.map((cv) => (
+                  <li key={cv.resume_id}>
+                    {cvRename?.resume_id === cv.resume_id ? (
+                      <span className="coach-keyrow">
+                        <input className="coach-input" value={cvRename.name} onChange={(e) => setCvRename({ ...cvRename, name: e.target.value })} aria-label="New name" />
+                        <button onClick={renameResume} disabled={!cvRename.name.trim()}>Save</button>
+                        <button className="coach-quiet" onClick={() => setCvRename(null)}>Cancel</button>
+                      </span>
+                    ) : (
+                      <span>
+                        <strong>{resumeLink(cv.resume_id, cv.name)}</strong>{cv.filename ? <small> · {cv.filename}</small> : ""}
+                        {profile && cv.resume_id === profileResumeId && <span className="coach-current">Current profile</span>}<br />
+                        <small>{cv.skills.join(", ") || "no skills found"}</small>
+                      </span>
+                    )}
+                    <span>
+                      {profile && cv.resume_id === profileResumeId
+                        ? <button className="coach-quiet" disabled title="Your profile already comes from this resume">In use</button>
+                        : <button className="coach-quiet" disabled={busy} onClick={() => useForProfile(cv.resume_id)}>Use for my profile</button>}
+                      <button className="coach-quiet" onClick={() => setCvRename({ resume_id: cv.resume_id, name: cv.name })}>Rename</button>
+                      <button className="coach-quiet" onClick={() => deleteResume(cv.resume_id)} aria-label={`Delete ${cv.name}`}>Delete</button>
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p><small>None yet. Your profile still uses the resume you pasted there.</small></p>
+            )}
+            <p><button onClick={() => setSection("jobs")}>Next: 3. Match Profile to Roles →</button></p>
+            <UsageLine run={lastRun} />
+          </section>
+        )}
 
         {section === "profile" && (
           <section>
-            <h1>Tell me about you</h1>
-            <p className="intro">Paste your resume, or answer six questions. Both end in the same profile.</p>
-            <p>
-              <button disabled={mode === "resume"} onClick={() => startOver("resume")}>Paste a resume</button>{" "}
-              <button disabled={mode === "chat"} onClick={() => { startOver("chat"); send({}); }}>Answer questions</button>
-            </p>
+            <h1>1. Create Profile from Resume</h1>
+            {mode === "resume" ? (
+              <p className="intro">
+                Upload or paste your resume below, or{" "}
+                <button type="button" className="coach-link" disabled={busy} onClick={() => { startOver("chat"); send({ thread_id: null }); }}>answer 6 questions</button>{" "}
+                instead. Both end in the same profile.
+              </p>
+            ) : (
+              <p className="intro">
+                Answer the 6 questions below, or{" "}
+                <button type="button" className="coach-link" disabled={busy} onClick={() => startOver("resume")}>upload or paste a resume</button>{" "}
+                instead. Both end in the same profile.
+              </p>
+            )}
             {mode === "resume" && (
               <>
-                <textarea rows={10} value={resume} onChange={(e) => setResume(e.target.value)} placeholder="Paste your resume text" />
+                <label className="coach-upload">
+                  <strong>Upload a resume</strong> (PDF, Word .docx, .txt or .md){" "}
+                  <input type="file" accept=".pdf,.docx,.txt,.md" disabled={busy} onChange={(e) => { profileUpload(e.target.files?.[0]); e.target.value = ""; }} />
+                </label>
+                {uploading && <p className="coach-progress" role="status"><span className="coach-spinner" aria-hidden="true" />{uploading}</p>}
+                {profileUploadMsg && <p role="status"><small>{profileUploadMsg}</small></p>}
+                <textarea rows={10} value={resume} onChange={(e) => setResume(e.target.value)} placeholder="…or paste your resume text" />
                 <button disabled={busy || !resume.trim()} onClick={() => send({ resume_text: resume })}>Build my profile</button>
               </>
             )}
@@ -523,14 +753,14 @@ export default function Coach() {
                 <button disabled={busy || !answer} onClick={() => { send({ answer }); setAnswer(""); }}>Send</button>
               </>
             )}
-            {profile && (
+            {profile && !(mode === "chat" && question) && (
               <div className="coach-card">
                 <h2>Your profile</h2>
                 <p><strong>{profile.name}</strong>{profile.current_role ? `, ${profile.current_role}` : ""}{profile.years_experience ? `, ${profile.years_experience} years` : ""}</p>
                 <p>Dream role: <strong>{profile.target_role || "not given"}</strong></p>
                 <p>Skills: {profile.skills.map((s) => s.name).join(", ") || "none yet"}</p>
                 <p>Interests: {profile.interests.join(", ") || "none yet"}</p>
-                <button onClick={() => setSection("jobs")}>See roles that fit →</button>
+                <button onClick={() => setSection("resumes")}>Select & Confirm Profile →</button>
               </div>
             )}
             {profile && <UsageLine run={lastRun} />}
@@ -539,7 +769,7 @@ export default function Coach() {
 
         {section === "jobs" && (
           <section>
-            <h1>Jobs & Roles</h1>
+            <h1>3. Match Profile to Roles</h1>
             <p className="intro">
               Add the jobs you found: paste the posting's link and press <strong>Read from link</strong>, or paste the
               description itself. Check the text, then save. One page at a time, only when you ask: no crawling.
@@ -550,9 +780,18 @@ export default function Coach() {
               from your browser and paste it below, or use the company's own careers page link ("Apply on company website").
             </p>
             <div className="coach-keyrow" id="add-job">
-              <input id="jd-link" className="coach-input" type="url" value={jdLink} onChange={(e) => setJdLink(e.target.value)} placeholder="Job link: https://…" aria-label="Job link" />
+              <input id="jd-link" className="coach-input" type="url" value={jdLink} onChange={(e) => { setJdLink(e.target.value); setLinkError(null); }} placeholder="Job link: https://…" aria-label="Job link" />
               <button type="button" disabled={busy || !/^https?:\/\//.test(jdLink.trim())} onClick={readFromLink}>Read from link</button>
             </div>
+            {uploading && <p className="coach-progress" role="status"><span className="coach-spinner" aria-hidden="true" />{uploading}</p>}
+            {linkError && (
+              <div className="coach-error coach-alert" role="alert">
+                <p><strong>Could not read the posting from {linkError.host}.</strong></p>
+                <p>{linkError.why}</p>
+                <p>What to do: open the link in your browser, copy the job text (title, company and description), and paste it in the box below. Then press <strong>Save this job</strong>.</p>
+                <button type="button" className="coach-link" onClick={() => setLinkError(null)}>Dismiss</button>
+              </div>
+            )}
             <textarea rows={8} value={jd} onChange={(e) => setJd(e.target.value)} placeholder="…or paste the job description: the title, company and the whole text" />
             <button disabled={busy || jd.trim().length < 40} onClick={saveJd}>Save this job</button>
             {jobMsg && <p role="status">{jobMsg}</p>}
@@ -598,7 +837,7 @@ export default function Coach() {
                 )}
                 <div className="coach-table">
                   <table>
-                    <thead><tr><th>Role</th><th>Match</th><th>You have</th><th>To learn</th><th>Link</th></tr></thead>
+                    <thead><tr><th>Role</th><th>Match</th><th>You have</th><th>To learn</th>{cvs.length > 0 && <th>Best resume</th>}<th>Link</th></tr></thead>
                     <tbody>
                       {roles.map((r) => (
                         <tr key={r.job_id}>
@@ -606,6 +845,19 @@ export default function Coach() {
                           <td>{Math.round(r.match_score * 100)}%</td>
                           <td>{r.matched_skills.join(", ") || "—"}</td>
                           <td>{r.missing_skills.join(", ") || "Nothing: apply!"}</td>
+                          {cvs.length > 0 && <td>{bestResumes[r.job_id] ? <>
+                            {resumeLink(bestResumes[r.job_id].resume_id, bestResumes[r.job_id].name)}<br /><small>shows {bestResumes[r.job_id].coverage}% of its skills</small>
+                            {bestResumes[r.job_id].tied > 0 && <><br /><small className="coach-note">tied with {bestResumes[r.job_id].tied} other{bestResumes[r.job_id].tied > 1 ? "s" : ""}; picked the one that names these skills most</small></>}
+                            {(bestResumes[r.job_id].all || []).length > 1 && (
+                              <details className="coach-compare">
+                                <summary><small>Compare all {bestResumes[r.job_id].all.length}</small></summary>
+                                <ol>{bestResumes[r.job_id].all.map((x) => (
+                                  <li key={x.resume_id}><small>{resumeLink(x.resume_id, x.name)}: {x.coverage}%{x.shown?.length ? ` (${x.shown.join(", ")})` : ""}</small></li>
+                                ))}</ol>
+                                {bestResumes[r.job_id].skills?.length > 0 && <small>Scored on this job's skills: {bestResumes[r.job_id].skills.join(", ")}</small>}
+                              </details>
+                            )}
+                          </> : "—"}</td>}
                           <td>{r.url ? <a href={r.url} target="_blank" rel="noreferrer">Open job ↗</a> : (r.job_id.startsWith("jd-")
                             ? <small>no link saved</small>
                             : <button type="button" className="coach-link" onClick={goAddJob}>Demo: add a real job ↑</button>)}</td>
@@ -630,7 +882,7 @@ export default function Coach() {
 
         {section === "stories" && (
           <section>
-            <h1>STAR stories</h1>
+            <h1>5. STAR for Interview & Update Resume</h1>
             <p className="intro">
               Pick a job. The coach finds its <strong>3 greatest needs</strong> and drafts, for each one, a STAR story
               (Situation, Task, Action, Result) and a resume line that would answer it. They are brainstorming drafts:
@@ -647,6 +899,7 @@ export default function Coach() {
                     <option key={j.job_id} value={j.job_id}>{j.title}{j.company ? `, ${j.company}` : ""}{storySets[j.job_id] ? " ✓" : ""}</option>
                   ))}
                 </select>
+                {resumePicker(storyResumeId, setStoryResumeId, storyJobId)}
                 <button disabled={busy || !storyJobId} onClick={writeStories}>{storySets[storyJobId] ? "Write new drafts" : "Write 3 STAR stories"}</button>
                 {chosenModel === "offline" && <p><small>Offline demo: fixed templates from the posting's top skills. Use a model for real drafts.</small></p>}
               </>
@@ -661,6 +914,7 @@ export default function Coach() {
                     {set.job.company ? `, ${set.job.company}` : ""}{" "}
                     <button className="coach-quiet" onClick={() => navigator.clipboard?.writeText(storyText(set))}>Copy all</button>
                   </h2>
+                  {set.resume && <p><small>Started from your saved resume: {set.resume}</small></p>}
                   {set.stories.map((st) => (
                     <div className="coach-card" key={st.rank}>
                       <h3>Need {st.rank}: {st.need}</h3>
@@ -691,7 +945,7 @@ export default function Coach() {
 
         {section === "resume" && (
           <section>
-            <h1>Resume</h1>
+            <h1>4. Update Resume for Role</h1>
             <p className="intro">Pick a job you saved. Your resume is tailored to it, scored, and revised at most three times, then it waits for you. Nothing is saved until you approve.</p>
             {!profile ? (
               <p>Build your profile first.</p>
@@ -703,6 +957,7 @@ export default function Coach() {
                     <option key={j.job_id} value={j.job_id}>{j.title}{j.company ? `, ${j.company}` : ""}{approved[j.job_id] ? " ✓" : ""}</option>
                   ))}
                 </select>
+                {resumePicker(resumeFromId, setResumeFromId, resumeJobId)}
                 <button disabled={busy || !resumeJobId} onClick={startResume}>{review ? "Start again for this job" : "Tailor my resume"}</button>
               </>
             )}
@@ -757,7 +1012,7 @@ export default function Coach() {
 
         {section === "interview" && (
           <section>
-            <h1>Interview</h1>
+            <h1>6. Interview Prep</h1>
             <p className="intro">Five questions for a job you saved. The next question gets harder after a strong answer, and easier after a weak one. Then a scorecard.</p>
             {!profile ? (
               <p>Build your profile first.</p>

@@ -13,6 +13,8 @@ dependencies = [
   "pyyaml>=6",
   "langgraph-checkpoint-postgres>=3.0,<4",
   "anthropic>=1.0",
+  "pypdf>=5",            # read uploaded PDF resumes
+  "python-docx>=1.1",    # read uploaded Word (.docx) resumes
 ]
 
 [dependency-groups]

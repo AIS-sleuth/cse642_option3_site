@@ -53,18 +53,21 @@ The first start takes a few minutes. Then open **http://localhost:5173/coach**.
 1. **Settings**: pick a model. **Offline demo** is free and private (nothing leaves your computer);
    any other model needs your own [OpenRouter key](https://openrouter.ai/keys) and a spending limit
    on your OpenRouter account. Press **Test API key**.
-2. **Profile**: paste your resume, or answer six questions.
-3. **Jobs & Roles**: paste a job's link and press **Read from link** (or paste the description
+2. **Create Profile from Resume**: upload or paste your resume, or answer six questions.
+   **Select & Confirm Profile**: check which resume your profile came from, then press **Match Profile to Roles**. Optionally upload several resume versions (PDF, Word .docx, .txt or .md), for example one per
+   kind of role. They are stored in your database (table `cse642.resumes`, created automatically), and
+   Match Profile to Roles shows the best resume for each role; Update Resume for Role and the STAR stories page start from it.
+3. **Match Profile to Roles**: paste a job's link and press **Read from link** (or paste the description
    itself), check the text, press **Save this job**, then **Match my profile**. The app reads one
    page only when you ask, and never crawls. Sites that need a login or block apps (LinkedIn,
    Indeed) won't read: paste the text for those. On the Google Cloud site this happens more often
    (LinkedIn asks cloud servers to sign in even when your laptop can read the same link).
-4. **Resume**: pick a job, tailor, read the flags, edit, approve.
-5. **STAR stories**: pick a job (or press **STAR stories** next to a saved job). The coach finds the
+4. **Update Resume for Role**: pick a job, tailor, read the flags, edit, approve.
+5. **STAR for Interview & Update Resume**: pick a job (or press **STAR stories** next to a saved job). The coach finds the
    job's 3 greatest needs and drafts a STAR story and a resume line for each, to help you brainstorm.
    They may go beyond your profile to jog your memory: fill in every [bracket] with real details and
    keep only what is true. Works with an OpenRouter or Anthropic key (Offline demo gives templates).
-6. **Interview**: pick a job and answer five questions. Read your scorecard.
+6. **Interview Prep**: pick a job and answer five questions. Read your scorecard.
 
 The banner at the top always suggests the next best step.
 

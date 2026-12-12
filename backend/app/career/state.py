@@ -107,6 +107,10 @@ class CareerState(TypedDict):
     interview_scorecard: NotRequired[dict]                     # the latest scorecard
     scorecards: Annotated[dict, merge_dicts]                   # job_id -> scorecard, kept for every job
     next_step: NotRequired[dict]                               # the supervisor's banner: text and section
+    # Multiple resumes: the saved resume the person picked for this run (name and text), or {} for the profile's own
+    chosen_resume: NotRequired[dict]
+    # Select Profile: the saved resume the profile was built from (resumes.resume_id_for), "" if from the questions
+    profile_resume_id: NotRequired[str]
     # STAR stories and resume lines: brainstorming drafts for one saved job's 3 greatest needs
     stories_job: NotRequired[dict]                             # the saved JD, with its text
     story_needs: NotRequired[list[dict]]                       # pick_needs: need, why, skills; most important first

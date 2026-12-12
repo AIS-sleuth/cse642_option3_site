@@ -190,7 +190,8 @@ git pull && ./deploy/cloudrun.sh deploy   # ship what you pushed to GitHub (no S
 ```
 
 If you add a new file to `supabase/migrations/` later, run it once in the Supabase SQL Editor.
-`migrate` only sets up an empty database.
+`migrate` only sets up an empty database. Exception: the saved resumes table (`cse642.resumes`) is
+created by the backend itself on first use, so a deploy is enough for that one.
 
 ## Before you share the link
 

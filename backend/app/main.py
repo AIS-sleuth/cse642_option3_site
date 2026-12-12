@@ -8,6 +8,7 @@ import uuid  # noqa: E402
 import anthropic  # noqa: E402
 import httpx  # noqa: E402
 from fastapi import FastAPI, HTTPException  # noqa: E402
+from fastapi.responses import PlainTextResponse  # noqa: E402
 from pydantic import BaseModel  # noqa: E402
 from sse_starlette.sse import EventSourceResponse  # noqa: E402
 
@@ -19,6 +20,7 @@ import os  # noqa: E402
 from .career.graph import compile_with_memory, postgres_checkpointer, postgres_store  # noqa: E402
 from .career.memory import NAMESPACE  # noqa: E402
 from .career import jobs as job_store  # noqa: E402
+from .career import resumes as resume_store  # noqa: E402
 from .career.fetch_job import fetch_job_text  # noqa: E402
 from .career.llm import CoachContext, load_models, usage_summary, verify_api_key  # noqa: E402
 from .inference import llm_mode, stream_answer  # noqa: E402
@@ -117,14 +119,37 @@ def _reply(thread_id: str, values: dict, ctx: CoachContext | None = None, seen: 
         "question": values.get("pending_question", ""),
         "path": values.get("intake_path"),
         "profile": values.get("profile"),
+        "profile_resume_id": values.get("profile_resume_id", ""),
         "errors": errors[seen:] if seen is not None else [],
         "target_roles": values.get("target_roles", []),
+        "best_resumes": _best_resumes(values.get("target_roles", []), ctx.owner if ctx else "me"),
         "training_plan": values.get("training_plan", []),
         "approved_resumes": values.get("approved_resumes", {}),
         "scorecards": values.get("scorecards", {}),
         "next_step": values.get("next_step"),
         "usage": usage_summary(ctx) if ctx else None,
     }
+
+
+def _best_resumes(roles: list[dict], owner: str) -> dict:
+    """For each role, which saved resume fits it best. A database hiccup must not break the match."""
+    if not roles:
+        return {}
+    try:
+        return resume_store.best_resumes(owner, roles)
+    except Exception as e:
+        logging.getLogger("uvicorn.error").warning("[resumes] best resume skipped: %s", type(e).__name__)
+        return {}
+
+
+def _chosen_resume(resume_id: str, owner: str) -> dict:
+    """The saved resume picked for this run, or {} to start from the profile's own resume."""
+    if not resume_id:
+        return {}
+    r = resume_store.store().get(owner, resume_id)
+    if not r:
+        raise HTTPException(404, "No saved resume with that id.")
+    return {"resume_id": r["resume_id"], "name": r["name"], "text": r["text"]}
 
 
 def _run(fn, ctx: CoachContext):
@@ -292,6 +317,7 @@ from langgraph.types import Command  # noqa: E402
 class ResumeStart(BaseModel):
     thread_id: str
     job_id: str
+    resume_id: str = ""  # a saved resume to tailor; empty: the profile's own resume
     model: str = "offline"
     api_key: str = ""
     embed_key: str = ""  # optional OpenRouter key used only for embeddings (Meaning match); never stored
@@ -327,6 +353,7 @@ def _resume_reply(thread_id: str, cfg: dict, ctx: CoachContext | None = None, se
         "review": review,   # what the person must decide, while paused
         "status": "waiting" if review else values.get("resume_status"),
         "job": review["job"] if review else values.get("resume_job"),
+        "resume_from": (values.get("chosen_resume") or {}).get("name", ""),  # the saved resume it started from, if any
         "approved_resumes": values.get("approved_resumes", {}),
         "errors": errors[seen:] if seen is not None else [],
         "usage": usage_summary(ctx) if ctx else None,
@@ -341,7 +368,8 @@ def resume_start(req: ResumeStart) -> dict:
     job = _find_job(req.job_id, req.owner)
     ctx = CoachContext(model=req.model, openrouter_api_key=req.api_key, embedding_api_key=req.embed_key, owner=req.owner)
     seen = _seen_errors(cfg)
-    _run(lambda: coach_graph.invoke({"request": "resume", "resume_job": job}, cfg, context=ctx), ctx)
+    chosen = _chosen_resume(req.resume_id, req.owner)
+    _run(lambda: coach_graph.invoke({"request": "resume", "resume_job": job, "chosen_resume": chosen}, cfg, context=ctx), ctx)
     return _resume_reply(req.thread_id, cfg, ctx, seen)
 
 
@@ -428,12 +456,94 @@ def interview_state(thread_id: str) -> dict:
 
 # ---------- Session 12: carry your data to a new clone (Export / Import) ----------
 
+# ---------- Multiple resumes: upload, list, rename, delete; stored in Postgres (cse642.resumes) ----------
+
+
+class ResumeUpload(BaseModel):
+    name: str = ""          # what you call it, e.g. "Release engineer"; default: the file name or its headline
+    filename: str = ""      # .pdf, .docx, .txt or .md
+    data_b64: str = ""      # the file, base64-encoded by the page (no multipart needed)
+    text: str = ""          # or pasted text instead of a file
+    owner: str = "me"
+    model: str = "offline"  # reads the skills; offline uses a skills list
+    api_key: str = ""
+
+
+class ResumeRename(BaseModel):
+    name: str
+    owner: str = "me"
+
+
+@app.get("/api/resumes")
+def list_resumes(owner: str = "me") -> dict:
+    return {"resumes": resume_store.list_resumes(owner)}
+
+
+@app.get("/api/resumes/{resume_id}")
+def get_resume(resume_id: str, owner: str = "me") -> dict:
+    r = resume_store.store().get(owner, resume_id)
+    if not r:
+        raise HTTPException(404, "No saved resume with that id.")
+    return r
+
+
+class BestFor(BaseModel):
+    roles: list[dict] = []  # each: job_id plus skills, or matched_skills + missing_skills
+    owner: str = "me"
+
+
+@app.post("/api/resumes/best")
+def best_for_roles(req: BestFor) -> dict:
+    """Score every saved resume against these roles again (after an upload, rename or delete).
+    Word match only: no model call."""
+    return {"best_resumes": _best_resumes([r for r in req.roles if r.get("job_id")], req.owner)}
+
+
+@app.get("/api/resumes/{resume_id}/text", response_class=PlainTextResponse)
+def resume_text(resume_id: str, owner: str = "me") -> str:
+    """A saved resume as plain text, so the page can link to it (opens in a new tab). The text is what
+    the app read from the file; the original PDF or Word file is not kept."""
+    r = resume_store.store().get(owner, resume_id)
+    if not r:
+        raise HTTPException(404, "No saved resume with that id.")
+    return f"{r['name']}\n{'=' * len(r['name'])}\n\n{r['text']}\n"
+
+
+@app.post("/api/resumes")
+def upload_resume(up: ResumeUpload) -> dict:
+    ctx = CoachContext(model=up.model, openrouter_api_key=up.api_key, owner=up.owner)
+
+    def save():
+        text = resume_store.file_text(up.filename, resume_store.decode_upload(up.data_b64)) if up.data_b64 else up.text
+        return resume_store.save_resume(text, ctx, up.name, up.filename)
+
+    return _run(save, ctx) | {"usage": usage_summary(ctx)}
+
+
+@app.patch("/api/resumes/{resume_id}")
+def rename_resume(resume_id: str, body: ResumeRename) -> dict:
+    name = body.name.strip()[:80]
+    if not name:
+        raise HTTPException(400, "Give the resume a name.")
+    if not resume_store.store().rename(body.owner, resume_id, name):
+        raise HTTPException(404, "No saved resume with that id.")
+    return {"resume_id": resume_id, "name": name}
+
+
+@app.delete("/api/resumes/{resume_id}")
+def delete_resume(resume_id: str, owner: str = "me") -> dict:
+    if not resume_store.store().delete(owner, resume_id):
+        raise HTTPException(404, "No saved resume with that id.")
+    return {"deleted": resume_id}
+
+
 # ---------- STAR stories and resume lines for one saved job ----------
 
 
 class StoriesStart(BaseModel):
     thread_id: str
     job_id: str
+    resume_id: str = ""  # a saved resume to start from; empty: the profile's own resume
     model: str = "offline"
     api_key: str = ""
     embed_key: str = ""  # optional OpenRouter key used only for embeddings (Meaning match); never stored
@@ -455,7 +565,8 @@ def stories_start(req: StoriesStart) -> dict:
         raise HTTPException(400, "Build your profile first.")
     job = _job_with_text(req.job_id, req.owner)
     ctx = CoachContext(model=req.model, openrouter_api_key=req.api_key, embedding_api_key=req.embed_key, owner=req.owner)
-    _run(lambda: coach_graph.invoke({"request": "stories", "stories_job": job}, cfg, context=ctx), ctx)
+    chosen = _chosen_resume(req.resume_id, req.owner)
+    _run(lambda: coach_graph.invoke({"request": "stories", "stories_job": job, "chosen_resume": chosen}, cfg, context=ctx), ctx)
     sets = (coach_graph.get_state(cfg).values or {}).get("story_sets", {})
     return {"thread_id": req.thread_id, "story_set": sets.get(req.job_id), "story_sets": sets, "usage": usage_summary(ctx)}
 
@@ -478,10 +589,12 @@ def export_data(owner: str = "me") -> dict:
         "app": "career-companion",
         "version": EXPORT_VERSION,
         "profile": items.get("profile"),
+        "profile_resume_id": (items.get("profile_source") or {}).get("resume_id", ""),
         "jobs": [{k: j.get(k) for k in ("title", "company", "text")} for j in job_store.store().list(owner)],
         "approved_resumes": [v for k, v in items.items() if k.startswith("resume:")],
         "scorecards": [v for k, v in items.items() if k.startswith("interview:")],
         "story_sets": [v for k, v in items.items() if k.startswith("stories:")],
+        "resumes": [{k: r.get(k) for k in ("name", "filename", "text")} for r in resume_store.store().list(owner)],
     }
 
 
@@ -489,10 +602,12 @@ class ImportFile(BaseModel):
     app: str
     version: int
     profile: dict | None = None
+    profile_resume_id: str = ""
     jobs: list[dict] = []
     approved_resumes: list[dict] = []
     scorecards: list[dict] = []
     story_sets: list[dict] = []
+    resumes: list[dict] = []
     owner: str = "me"
 
 
@@ -510,15 +625,19 @@ def import_data(data: ImportFile) -> dict:
             saved += 1
     if data.profile:
         coach_store.put(NAMESPACE, "profile", data.profile)
+        coach_store.put(NAMESPACE, "profile_source", {"resume_id": data.profile_resume_id})
     for r in data.approved_resumes:
         coach_store.put(NAMESPACE, f"resume:{r['job_id']}", r)
     for c in data.scorecards:
         coach_store.put(NAMESPACE, f"interview:{c['job_id']}", c)
+    for r in data.resumes:
+        if (r.get("text") or "").strip():
+            resume_store.save_resume(r["text"], ctx, r.get("name", ""), r.get("filename", ""))
     for st in data.story_sets:
         if (st.get("job") or {}).get("job_id"):
             coach_store.put(NAMESPACE, f"stories:{st['job']['job_id']}", st)
     return {"jobs": saved, "approved_resumes": len(data.approved_resumes), "scorecards": len(data.scorecards),
-            "story_sets": len(data.story_sets), "profile": bool(data.profile)}
+            "story_sets": len(data.story_sets), "resumes": len(data.resumes), "profile": bool(data.profile)}
 
 
 class RecallTurn(BaseModel):

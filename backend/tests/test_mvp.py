@@ -136,7 +136,7 @@ def test_export_then_import_into_a_fresh_store():
     main.coach_graph = compile_with_memory(InMemorySaver(), main.coach_store)
     assert client.post("/api/coach/recall", json={}).status_code == 404
     counts = client.post("/api/import", json=exported).json()
-    assert counts == {"jobs": 1, "approved_resumes": 1, "scorecards": 0, "story_sets": 0, "profile": True}
+    assert counts == {"jobs": 1, "approved_resumes": 1, "scorecards": 0, "story_sets": 0, "resumes": 0, "profile": True}
     again = client.post("/api/coach/recall", json={}).json()
     assert again["profile"]["name"] == "Sam Lee" and job_id in again["approved_resumes"]
     assert client.post("/api/import", json={**exported, "app": "other"}).status_code == 400

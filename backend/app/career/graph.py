@@ -29,6 +29,7 @@ from pydantic import ValidationError
 from typing_extensions import TypedDict
 
 from .jobs import job_url, search
+from .resumes import resume_id_for
 from .llm import CoachContext, complete_json
 from .interview import ask_question, grade_answer, pick_question, route_after_grade, scorecard, start_interview
 from .memory import recall, remember, supervisor
@@ -72,7 +73,8 @@ def ask_next_question(state: CareerState) -> dict:
 
 def extract_from_resume(state: CareerState, runtime: Runtime[CoachContext]) -> dict:
     data = complete_json(EXTRACT_SYSTEM, state["resume_text"], runtime.context)
-    return {"profile": data, "intake_path": "resume", "pending_question": ""}
+    # The id is a hash of the text, so it matches the saved resume this text came from (Select Profile marker).
+    return {"profile": data, "intake_path": "resume", "pending_question": "", "profile_resume_id": resume_id_for(state["resume_text"])}
 
 
 def extract_from_conversation(state: CareerState, runtime: Runtime[CoachContext]) -> dict:
@@ -80,7 +82,7 @@ def extract_from_conversation(state: CareerState, runtime: Runtime[CoachContext]
     # meet the same extractor. One extractor = one place to fix bugs.
     transcript = "\n".join(f"{label}: {answer}" for (label, _), answer in zip(QUESTIONS, state["intake_answers"]))
     data = complete_json(EXTRACT_SYSTEM, transcript, runtime.context)
-    return {"profile": data, "pending_question": ""}
+    return {"profile": data, "pending_question": "", "profile_resume_id": ""}
 
 
 def validate_profile(state: CareerState) -> dict:

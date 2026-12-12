@@ -159,8 +159,9 @@ def verify_api_key(api_key: str) -> None:
     response.raise_for_status()
 
 
-def complete_json(system: str, user: str, ctx: CoachContext | None) -> dict:
-    """Ask the model for one JSON object and return it parsed."""
+def complete_json(system: str, user: str, ctx: CoachContext | None, temperature: float = 0) -> dict:
+    """Ask the model for one JSON object and return it parsed. temperature > 0 (OpenRouter only) varies the
+    answer between runs, for brainstorming; current Claude models choose their own sampling."""
     model, key = settings(ctx)
     if model == OFFLINE:
         return offline_extract(user)
@@ -170,7 +171,7 @@ def complete_json(system: str, user: str, ctx: CoachContext | None) -> dict:
         "model": model,
         "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
         "response_format": {"type": "json_object"},
-        "temperature": 0,
+        "temperature": temperature,
         "max_tokens": MAX_TOKENS,
         "usage": {"include": True},  # ask OpenRouter for tokens and cost in the reply
     }
