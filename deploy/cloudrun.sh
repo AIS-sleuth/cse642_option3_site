@@ -2,8 +2,7 @@
 # Deploy Career Companion to Cloud Run, with Supabase as the database.
 # Run it in Google Cloud Shell (https://shell.cloud.google.com): nothing to install on your own computer.
 #
-#   export PROJECT_ID=my-gcp-project      # your GCP project ID
-#   export REGION=us-central1             # pick a region that supports Cloud Run domain mappings
+# PROJECT_ID and REGION come from deploy/project.env (or export them to override).
 #   ./deploy/cloudrun.sh setup            # first time: secret + migrate + deploy, in one go
 #   ./deploy/cloudrun.sh deploy           # after a git pull: rebuild and redeploy both services
 #   ./deploy/cloudrun.sh status           # print the URLs and check /api/health
@@ -14,6 +13,15 @@
 # Single steps: secret (store the Supabase connection string), migrate (create the tables in Supabase).
 # See DEPLOY.md for the Supabase and DNS steps around this script.
 set -euo pipefail
+
+# This project's settings (deploy/project.env); a value you export first wins.
+ENV_FILE="$(dirname "$0")/project.env"
+if [[ -f "$ENV_FILE" ]]; then
+  file_project="$(sed -n 's/^PROJECT_ID=\([^ #]*\).*/\1/p' "$ENV_FILE")"
+  file_region="$(sed -n 's/^REGION=\([^ #]*\).*/\1/p' "$ENV_FILE")"
+  PROJECT_ID="${PROJECT_ID:-$file_project}"
+  REGION="${REGION:-$file_region}"
+fi
 
 : "${PROJECT_ID:?set PROJECT_ID to your GCP project ID, e.g. export PROJECT_ID=my-project}"
 REGION="${REGION:-us-central1}"
@@ -184,5 +192,5 @@ case "${1:-}" in
   logs)    cmd_logs ;;
   domain)  cmd_domain ;;
   down)    cmd_down ;;
-  *) sed -n '2,15p' "$0"; exit 1 ;;
+  *) sed -n '2,14p' "$0"; exit 1 ;;
 esac

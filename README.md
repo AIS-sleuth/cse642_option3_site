@@ -14,11 +14,10 @@ The live site runs on Google Cloud Run (two containers: frontend and backend) wi
 Postgres database. You deploy it from Cloud Shell in your browser; nothing to install. Secrets stay
 in Google Secret Manager, never in this repo. Full steps: **[DEPLOY.md](DEPLOY.md)**.
 
-In short, after creating a Supabase project, in Cloud Shell:
+In short, after creating a Supabase project, in Cloud Shell (the project ID and region are in `deploy/project.env`):
 
 ```bash
-git clone https://github.com/AIS-sleuth/cse642_option3_site.git && cd cse642_option3_site
-export PROJECT_ID=your-project-id REGION=us-central1
+git clone -b gcp-deploy https://github.com/AIS-sleuth/cse642_option3_site.git && cd cse642_option3_site
 ./deploy/cloudrun.sh setup     # first time; later: git pull && ./deploy/cloudrun.sh deploy
 ```
 

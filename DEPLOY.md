@@ -31,6 +31,23 @@ https://app.example.com  ->  career-frontend (Cloud Run, nginx + React)
                              Supabase Postgres (schema cse642, pgvector)
 ```
 
+## This deployment's settings
+
+The values used for this repo's live site. `deploy/project.env` holds the first two, so the script
+needs no `export`. Change that file if you ever deploy to another project.
+
+| Setting | Value | Where it's used |
+|---|---|---|
+| Google Cloud project ID | `cse642-final-option3` (created by hand in the console) | `deploy/project.env` |
+| Region | `us-central1` | `deploy/project.env` |
+| Branch deployed | `gcp-deploy` (merge into `main` once the cloud site works) | `git clone -b gcp-deploy ...` |
+| Cloud Run services | `career-backend`, `career-frontend` | Cloud Run page in the console |
+| Database secret | `career-database-url` (the Supabase Session pooler string) | Security > Secret Manager |
+| Image storage | Artifact Registry repository `career-companion` | Artifact Registry page |
+| Cloud Shell folder | `~/cse642_option3_site` | where you run the script |
+
+None of these are secret: they only name things. The database password lives in Secret Manager only.
+
 ## Where secrets live
 
 | Secret | Where it goes | Never put it in |
@@ -99,12 +116,13 @@ LangGraph creates its own checkpoint and Store tables on the backend's first sta
 1. Give this app its own project, so it stays apart from your other projects (billing, secrets, logs):
    1. Open [console.cloud.google.com](https://console.cloud.google.com) and sign in.
    2. Click the project picker in the top bar (it shows the current project's name), then **New project**.
-   3. Project name: `CSE642 Option 3`. Under the name, the console shows a **Project ID**. Press **Edit**
-      to set it to something like `cse642-option3-site` (lowercase letters, digits and hyphens only; unique
-      across Google Cloud, so add digits if it's taken). Write the ID down: the script needs the ID, not the name.
+   3. Enter a project name. Under it, the console shows a **Project ID**; press **Edit** to choose it
+      (lowercase letters, digits and hyphens only; unique across Google Cloud). This repo's project is
+      `cse642-final-option3`. The script needs the ID, not the name: if you use another one, put it in
+      `deploy/project.env`.
    4. Choose your **Billing account**, leave Location as it is, and press **Create**.
    5. When the notification says it's ready, pick the new project in the project picker. Check that the
-      top bar now shows `CSE642 Option 3` before you do anything else.
+      top bar now shows the new project before you do anything else.
    6. Billing check: menu (top left) > **Billing**. If it says the project has no billing account,
       press **Link a billing account**.
    7. Budget: **Billing** > **Budgets & alerts** > **Create budget**. Scope it to this project only,
@@ -116,8 +134,6 @@ LangGraph creates its own checkpoint and Store tables on the backend's first sta
 ```bash
 git clone -b gcp-deploy https://github.com/AIS-sleuth/cse642_option3_site.git
 cd cse642_option3_site
-export PROJECT_ID=cse642-option3-site   # your project ID from step 1
-export REGION=us-central1
 ./deploy/cloudrun.sh setup     # paste the Session pooler string from step 1.2 when it asks
 ```
 
@@ -134,8 +150,9 @@ export REGION=us-central1
      With an Anthropic main key, add an OpenRouter key in Settings for it.
    - Keys stay in that browser tab's sessionStorage, exactly as locally. Nothing is stored on Cloud Run.
 
-Cloud Shell's home folder is kept between visits, so next time just `cd cse642_option3_site` and
-`export` the two variables again.
+The script reads the project ID and region from `deploy/project.env`. If you exported a different
+`PROJECT_ID` earlier in the same Cloud Shell session, it wins: run `unset PROJECT_ID REGION` first.
+Cloud Shell's home folder is kept between visits, so next time just `cd ~/cse642_option3_site`.
 
 ## 3. Your domain
 
@@ -154,7 +171,7 @@ export DOMAIN=app.example.com
 3. Add the DNS records it prints at your registrar (a `CNAME` to `ghs.googlehosted.com.` for a
    subdomain; several `A`/`AAAA` records for a bare `example.com`).
 4. Wait for DNS to spread and Google to issue the HTTPS certificate (usually 15-60 minutes). Check
-   with `gcloud beta run domain-mappings describe --domain=$DOMAIN --region=$REGION`.
+   with `gcloud beta run domain-mappings describe --domain=$DOMAIN --region=us-central1`.
 
 Cloud Run domain mapping is a preview feature and only works in some regions (`us-central1`,
 `us-east1`, `us-east4`, `us-west1`, `europe-west1`, `europe-west4`, `asia-east1`,
@@ -163,7 +180,7 @@ Load Balancer with a serverless NEG in front of the frontend instead (it costs a
 
 ## 4. Updating, checking and turning it off
 
-From the repo folder in Cloud Shell, after `export PROJECT_ID=...` and `export REGION=...`:
+From `~/cse642_option3_site` in Cloud Shell:
 
 ```bash
 git pull && ./deploy/cloudrun.sh deploy   # ship what you pushed to GitHub (no Supabase step needed)
