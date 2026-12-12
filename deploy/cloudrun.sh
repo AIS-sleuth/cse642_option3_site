@@ -47,6 +47,27 @@ enable_apis() {
     cloudbuild.googleapis.com secretmanager.googleapis.com
 }
 
+# Cloud Build and Cloud Run both run as the project's default compute service account.
+compute_sa() {
+  echo "$(gcloud projects describe "$PROJECT_ID" --format='value(projectNumber)')-compute@developer.gserviceaccount.com"
+}
+
+# New projects no longer give that account broad rights, so Cloud Build can't read the uploaded
+# source or push images until it has the Cloud Build role. Safe to run every time.
+grant_build_role() {
+  local sa; sa="$(compute_sa)"
+  if gcloud projects get-iam-policy "$PROJECT_ID" --flatten='bindings[].members' \
+      --filter="bindings.role=roles/cloudbuild.builds.builder AND bindings.members=serviceAccount:${sa}" \
+      --format='value(bindings.role)' | grep -q .; then
+    return
+  fi
+  echo "Giving $sa the Cloud Build role (once per project)..."
+  gcloud projects add-iam-policy-binding "$PROJECT_ID" \
+    --member="serviceAccount:${sa}" --role=roles/cloudbuild.builds.builder --condition=None >/dev/null
+  echo "Waiting 60 seconds for the new permission to take effect..."
+  sleep 60
+}
+
 have_secret() { gcloud secrets describe "$SECRET" >/dev/null 2>&1; }
 
 service_url() { gcloud run services describe "$1" --region="$REGION" --format='value(status.url)' 2>/dev/null || true; }
@@ -70,9 +91,8 @@ cmd_secret() {
     printf '%s' "$DATABASE_URL" | gcloud secrets create "$SECRET" --replication-policy=automatic --data-file=-
   fi
   # Cloud Run runs as the default compute service account unless you choose another one.
-  local number; number="$(gcloud projects describe "$PROJECT_ID" --format='value(projectNumber)')"
   gcloud secrets add-iam-policy-binding "$SECRET" \
-    --member="serviceAccount:${number}-compute@developer.gserviceaccount.com" \
+    --member="serviceAccount:$(compute_sa)" \
     --role=roles/secretmanager.secretAccessor >/dev/null
   echo "Stored secret $SECRET."
 }
@@ -117,6 +137,7 @@ YAML
 cmd_deploy() {
   have_secret || { echo "No secret yet: run ./deploy/cloudrun.sh setup (or secret) first." >&2; exit 1; }
   enable_apis
+  grant_build_role
   gcloud artifacts repositories describe "$REPO" --location="$REGION" >/dev/null 2>&1 ||
     gcloud artifacts repositories create "$REPO" --location="$REGION" --repository-format=docker
 
