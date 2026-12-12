@@ -1,4 +1,4 @@
-"""Career Companion graph. Session 9: dual-path intake that ends in one validated UserProfile.
+"""Career Companion LangGraph graph. Session 9: dual-path intake that ends in one validated UserProfile.
 Session 10: the profile fans out to parallel gap scoring (Send), and a reducer collects the results.
 
     START -> route_intake --resume------> extract_from_resume -------\
@@ -27,7 +27,7 @@ from pydantic import ValidationError
 
 from typing_extensions import TypedDict
 
-from .jobs import search
+from .jobs import job_url, search
 from .llm import CoachContext, complete_json
 from .interview import ask_question, grade_answer, pick_question, route_after_grade, scorecard, start_interview
 from .memory import recall, remember, supervisor
@@ -105,7 +105,7 @@ def retrieve_roles(state: CareerState, runtime: Runtime[CoachContext]) -> dict:
     jobs, notes = search(state["profile"], runtime.context)
     # Only plain fields go into State: never the vectors, and never the full JD text twice.
     keep = ("job_id", "title", "company", "skills", "interests", "similarity", "source")
-    update: dict = {"role_candidates": [{k: j.get(k) for k in keep} for j in jobs]}
+    update: dict = {"role_candidates": [{k: j.get(k) for k in keep} | {"url": j.get("url") or job_url(j.get("text", ""))} for j in jobs]}
     if notes:
         update["errors"] = notes
     return update
@@ -145,6 +145,7 @@ def score_gap(task: GapTask) -> dict:
         matched_skills=matched,
         missing_skills=[s for s in need if s not in have],
         similarity=min(task["job"]["similarity"], 1.0),
+        url=task["job"].get("url") or "",
     )
     return {"gap_results": [role.model_dump()]}
 
@@ -191,7 +192,7 @@ def build_training_plan(state: CareerState) -> dict:
     return {"training_plan": steps}
 
 
-# ---------- wiring: one subgraph per left-panel section (Session 12) ----------
+# ---------- LangGraph wiring: one LangGraph subgraph per left-panel section (Session 12) ----------
 
 def _section(name: str) -> StateGraph:
     return StateGraph(CareerState, context_schema=CoachContext)
@@ -264,7 +265,7 @@ APPENDED = ("intake_answers", "errors", "gap_results")  # the operator.add keys 
 
 
 def as_node(subgraph):
-    """Run a section subgraph inside a parent node and return ONLY what it changed.
+    """Run a section LangGraph subgraph inside a parent node and return ONLY what it changed.
 
     A compiled subgraph added directly as a node hands back its whole final State, and the parent
     applies its reducers to that: every operator.add list would be appended twice. So the parent
@@ -303,7 +304,7 @@ def after_profile(state: CareerState) -> str:
 
 
 def build_graph() -> StateGraph:
-    """The parent graph. Each section is a compiled subgraph used as ONE node; they share CareerState,
+    """The parent LangGraph graph. Each section is a compiled LangGraph subgraph used as ONE node; they share CareerState,
     so they read and write the same keys. recall and remember connect a thread to the Store."""
     g = StateGraph(CareerState, context_schema=CoachContext)
     g.add_node("recall", recall)
@@ -353,5 +354,5 @@ def postgres_store(url: str):
 
 
 def compile_with_memory(checkpointer=None, store=None):
-    """The app's graph: a checkpointer for each thread, and a Store for what outlives threads."""
+    """The app's LangGraph graph: a checkpointer for each thread, and a Store for what outlives threads."""
     return build_graph().compile(checkpointer=checkpointer or InMemorySaver(), store=store if store is not None else InMemoryStore())

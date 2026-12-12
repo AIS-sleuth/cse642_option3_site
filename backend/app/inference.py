@@ -25,7 +25,7 @@ async def stream_answer(messages: list[dict]) -> AsyncIterator[str]:
             await asyncio.sleep(0.05)
             yield word + " "
         return
-    payload = {"model": MODEL, "messages": messages, "stream": True}
+    payload = {"model": MODEL, "messages": messages, "stream": True, "max_tokens": int(os.getenv("MAX_TOKENS", "4000"))}
     headers = {"Authorization": f"Bearer {key}"}
     async with httpx.AsyncClient(timeout=60) as client:
         async with client.stream("POST", OPENROUTER_URL, json=payload, headers=headers) as r:

@@ -1,4 +1,4 @@
-"""The master State contract for the Career Companion graph (Sessions 9 to 12).
+"""The master State contract for the Career Companion LangGraph graph (Sessions 9 to 12).
 
 This file is the spec you hand your coding agent. Every session adds nodes that read and
 write these keys; no session renames one. Two rules hold for every key:
@@ -17,7 +17,7 @@ from pydantic import BaseModel, Field
 from typing_extensions import NotRequired, TypedDict
 
 
-# ---------- Pydantic models: the validated data the graph produces ----------
+# ---------- Pydantic models: the validated data the LangGraph graph produces ----------
 
 class Skill(BaseModel):
     name: str
@@ -55,6 +55,7 @@ class TargetRole(BaseModel):  # Session 10
     company: str = ""
     matched_skills: list[str] = Field(default_factory=list)
     similarity: float = Field(default=0, ge=0, le=1)  # how close the posting is to the profile (retrieval)
+    url: str = ""  # the posting's web link, when one was pasted with it
 
 
 class TrainingStep(BaseModel):  # Session 10 stretch
@@ -68,7 +69,7 @@ def merge_dicts(old: dict | None, new: dict | None) -> dict:
     return {**(old or {}), **(new or {})}
 
 
-# ---------- The graph State ----------
+# ---------- The LangGraph graph State ----------
 
 class CareerState(TypedDict):
     # Session 9: intake

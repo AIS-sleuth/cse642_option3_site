@@ -27,7 +27,7 @@ from pathlib import Path
 
 import httpx
 
-from .llm import OFFLINE, CoachContext, complete_json, record_usage
+from .llm import OFFLINE, CoachContext, complete_json, embedding_key, record_usage
 
 # In Docker, docker-compose.yml mounts ./data at /data and sets JOBS_DIR.
 JOBS_DIR = Path(os.getenv("JOBS_DIR") or Path(__file__).resolve().parents[3] / "data" / "jobs")
@@ -124,6 +124,15 @@ def read_jd(text: str, ctx: CoachContext) -> dict:
     return out
 
 
+URL = re.compile(r"https?://[^\s<>()\"']+")
+
+
+def job_url(text: str) -> str:
+    """The first web link in a posting's text ("Link: https://..." when pasted with one), or ""."""
+    m = URL.search(text or "")
+    return m.group(0).rstrip(".,;") if m else ""
+
+
 def job_id_for(text: str) -> str:
     """The same JD pasted twice gets the same id, so saving again updates instead of duplicating."""
     return "jd-" + hashlib.sha256(" ".join(text.split()).encode()).hexdigest()[:12]
@@ -154,7 +163,7 @@ def _cos(a: list[float], b: list[float]) -> float:
 
 def _public(row: dict) -> dict:
     """A stored row without its vector: vectors stay in the store, never in State."""
-    return {k: v for k, v in row.items() if k != "embedding"} | {"embedded": bool(row.get("embedding"))}
+    return {k: v for k, v in row.items() if k != "embedding"} | {"embedded": bool(row.get("embedding")), "url": job_url(row.get("text", ""))}
 
 
 class MemoryStore:
@@ -242,6 +251,7 @@ def _row(r) -> dict:
     return {
         "job_id": job_id, "title": title, "company": company, "skills": list(skills or []),
         "interests": list(interests or []), "text": content, "source": "saved", "embedded": bool(embedded),
+        "url": job_url(content),
     }
 
 
@@ -273,12 +283,13 @@ def save_job(text: str, ctx: CoachContext) -> dict:
         raise ValueError(f"That job description is longer than {MAX_JD_CHARS} characters. Paste the main part.")
     job = {"job_id": job_id_for(text), "text": text, "source": "saved", **read_jd(text, ctx)}
     vector = None
-    if ctx.openrouter_api_key:
-        [vector] = embed([text], ctx.openrouter_api_key, ctx)
+    # Embeddings come from OpenRouter; with an Anthropic key the JD is saved for word match only.
+    if embedding_key(ctx):
+        [vector] = embed([text], embedding_key(ctx), ctx)
         if len(vector) != EMBEDDING_DIM:
             raise ValueError("The embedding model returned the wrong size; check EMBEDDING_MODEL.")
     store().upsert(ctx.owner, job, vector)
-    return {k: v for k, v in job.items() if k != "text"} | {"embedded": vector is not None}
+    return {k: v for k, v in job.items() if k != "text"} | {"embedded": vector is not None, "url": job_url(text)}
 
 
 def profile_query(profile: dict) -> str:
@@ -313,10 +324,11 @@ def search(profile: dict, ctx: CoachContext | None) -> tuple[list[dict], list[st
     query = profile_query(profile)
     saved = store().list(owner)
     if ctx.retriever == "pgvector":
-        if not ctx.openrouter_api_key:
-            raise ValueError("Meaning match needs your OpenRouter key to embed your profile.")
+        if not embedding_key(ctx):
+            raise ValueError("Meaning match needs an OpenRouter key to embed your profile (Anthropic has no embeddings). "
+                             "Add one in Settings under 'OpenRouter key for Meaning match', or use Word match.")
         if any(j["embedded"] for j in saved):
-            [vec] = embed([query], ctx.openrouter_api_key, ctx)
+            [vec] = embed([query], embedding_key(ctx), ctx)
             return store().nearest(owner, vec, ctx.top_k), []
         note = "No saved job description has an embedding yet, so word match was used. Save one with your key."
         return lexical_search(query, ctx.top_k, saved or None), [note]

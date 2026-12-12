@@ -8,15 +8,38 @@ still there next week.
 Built across **CSE 642, Agentic AI and Applications** at CSTU with LangGraph. Tag `S12-end` is the
 product release.
 
+## Run it on Google Cloud
+
+The live site runs on Google Cloud Run (two containers: frontend and backend) with a Supabase
+Postgres database. You deploy it from Cloud Shell in your browser; nothing to install. Secrets stay
+in Google Secret Manager, never in this repo. Full steps: **[DEPLOY.md](DEPLOY.md)**.
+
 ## Get started
 
 You need [Docker Desktop](https://www.docker.com/products/docker-desktop/) (running) and Git. Nothing else.
 
+**One command:** from the repo folder run `.\run-local.ps1` (Windows PowerShell) or `./run-local.sh`
+(macOS, Linux, Git Bash). It checks Docker, builds, waits until the app answers and opens the browser.
+Add `prod` to run the production images Cloud Run uses, `stop` to stop, `clean` to stop and remove
+this project's Docker images (keeps data), `reset` to delete the local data, `test` to run the tests.
+If Windows blocks it: `powershell -ExecutionPolicy Bypass -File .\run-local.ps1`.
+
+**API key (optional): OpenRouter or Anthropic.** The coach uses an AI model; real models are paid through
+your own account: an [OpenRouter key](https://openrouter.ai/keys) (`sk-or-…`) reaches any model, an
+[Anthropic key](https://console.anthropic.com/settings/keys) (`sk-ant-…`) calls Claude directly (a claude.ai
+subscription is not an API key). Set a spending limit on the account. When the chosen model needs a key,
+the coach page asks for it at the top. It is kept in that browser tab's sessionStorage (it survives a
+refresh and is erased when you close the tab), sent only with your requests, and never saved on the server. No key? Press **Use Offline demo instead**: free, private,
+sample answers. Never put a key in a file in this repo.
+
+This code was originally forked from the repo at https://github.com/pingwu/cse642-agentic-app.git to https://github.com/AIS-sleuth/cse642_option3_site.git
+
 ```bash
-git clone --branch S12-end https://github.com/pingwu/cse642-agentic-app.git career-companion
+git clone https://github.com/AIS-sleuth/cse642_option3_site.git career-companion
 cd career-companion
 docker compose up --build
 ```
+
 
 The first start takes a few minutes. Then open **http://localhost:5173/coach**.
 
@@ -24,8 +47,10 @@ The first start takes a few minutes. Then open **http://localhost:5173/coach**.
    any other model needs your own [OpenRouter key](https://openrouter.ai/keys) and a spending limit
    on your OpenRouter account. Press **Test API key**.
 2. **Profile**: paste your resume, or answer six questions.
-3. **Jobs & Roles**: paste each job description you found and press **Save this job**, then
-   **Match my profile**. Copy and paste only: never scrape job sites.
+3. **Jobs & Roles**: paste a job's link and press **Read from link** (or paste the description
+   itself), check the text, press **Save this job**, then **Match my profile**. The app reads one
+   page only when you ask, and never crawls. Sites that need a login or block apps (LinkedIn,
+   Indeed) won't read: paste the text for those.
 4. **Resume**: pick a job, tailor, read the flags, edit, approve.
 5. **Interview**: pick a job and answer five questions. Read your scorecard.
 
@@ -287,4 +312,3 @@ The backend keeps three jobs in three files, so you can swap any one without tou
 | State | `backend/app/state.py` | what this conversation remembers |
 | Inference | `backend/app/inference.py` | the only code that talks to a model |
 | Storage | `backend/app/storage.py` | saving messages to Postgres |
-

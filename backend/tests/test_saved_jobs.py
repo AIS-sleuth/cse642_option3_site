@@ -127,3 +127,29 @@ def test_api_saves_lists_and_deletes():
     assert client.delete(f"/api/jobs/{saved['job_id']}").status_code == 200
     assert client.get("/api/jobs").json()["jobs"] == []
     assert client.post("/api/jobs", json={"text": "short"}).status_code == 400
+
+
+def test_a_pasted_link_shows_on_saved_jobs_and_matches():
+    saved = jobs.save_job("Link: https://jobs.example.com/ml-123\n\n" + JD_ML, ctx())
+    assert saved["url"] == "https://jobs.example.com/ml-123"
+    assert jobs.store().list("me")[0]["url"] == "https://jobs.example.com/ml-123"
+    roles = run_graph(ctx())["target_roles"]
+    assert roles[0]["url"] == "https://jobs.example.com/ml-123"
+
+
+def test_anthropic_key_for_coaching_plus_openrouter_key_for_embeddings(monkeypatch):
+    monkeypatch.setattr(jobs, "embed", fake_embed)
+    both = ctx(openrouter_api_key="sk-ant-api03-FAKE", embedding_api_key=FAKE_KEY)
+    assert jobs.save_job(JD_ML, both)["embedded"] is True
+    found, notes = jobs.search({"target_role": "machine learning engineer", "skills": [], "interests": []},
+                               CoachContext(model="offline", openrouter_api_key="sk-ant-api03-FAKE",
+                                            embedding_api_key=FAKE_KEY, retriever="pgvector"))
+    assert found and not notes
+
+
+def test_anthropic_key_alone_cannot_embed():
+    from app.career.llm import embedding_key
+
+    assert embedding_key(ctx(openrouter_api_key="sk-ant-api03-FAKE")) == ""
+    assert embedding_key(ctx(openrouter_api_key=FAKE_KEY)) == FAKE_KEY
+    assert "sk-ant" not in repr(ctx(openrouter_api_key="sk-ant-api03-FAKE", embedding_api_key=FAKE_KEY))

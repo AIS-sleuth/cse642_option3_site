@@ -5,6 +5,7 @@ load_dotenv()
 
 import uuid  # noqa: E402
 
+import anthropic  # noqa: E402
 import httpx  # noqa: E402
 from fastapi import FastAPI, HTTPException  # noqa: E402
 from pydantic import BaseModel  # noqa: E402
@@ -17,6 +18,7 @@ import os  # noqa: E402
 from .career.graph import compile_with_memory, postgres_checkpointer, postgres_store  # noqa: E402
 from .career.memory import NAMESPACE  # noqa: E402
 from .career import jobs as job_store  # noqa: E402
+from .career.fetch_job import fetch_job_text  # noqa: E402
 from .career.llm import CoachContext, load_models, usage_summary, verify_api_key  # noqa: E402
 from .inference import llm_mode, stream_answer  # noqa: E402
 
@@ -61,13 +63,14 @@ def _memory():
 
 _saver, coach_store, CHECKPOINTER = _memory()
 coach_graph = compile_with_memory(_saver, coach_store)
-coach_store = coach_graph.store  # the Store the graph uses (InMemoryStore when there is no database)
+coach_store = coach_graph.store  # the LangGraph Store the graph uses (InMemoryStore when there is no database)
 
 
 class CoachTurn(BaseModel):
     thread_id: str | None = None
     model: str = "offline"
     api_key: str = ""  # used for this request only: goes into runtime context, never into State
+    embed_key: str = ""  # optional OpenRouter key used only for embeddings (Meaning match); never stored
     resume_text: str = ""
     answer: str | None = None
     retriever: str = "lexical"  # Session 10: "lexical" (offline) or "pgvector" (needs saved JDs with embeddings)
@@ -97,7 +100,7 @@ def test_coach_api_key(check: ApiKeyCheck) -> dict:
 
 
 def _context(turn: "CoachTurn") -> CoachContext:
-    return CoachContext(model=turn.model, openrouter_api_key=turn.api_key, retriever=turn.retriever, owner=turn.owner)
+    return CoachContext(model=turn.model, openrouter_api_key=turn.api_key, embedding_api_key=turn.embed_key, retriever=turn.retriever, owner=turn.owner)
 
 
 def _seen_errors(cfg: dict) -> int:
@@ -128,8 +131,64 @@ def _run(fn, ctx: CoachContext):
         return fn()
     except ValueError as e:
         raise HTTPException(400, str(e)) from None
+    except anthropic.APIStatusError as e:  # Anthropic answered with an error: say which, never echo the key
+        raise HTTPException(502, _anthropic_error(e, ctx)) from None
+    except anthropic.APIConnectionError:
+        raise HTTPException(502, "Could not reach the Anthropic API. Check your internet connection and try again.") from None
+    except httpx.HTTPStatusError as e:  # OpenRouter answered with an error: say which, never echo the key
+        raise HTTPException(502, _openrouter_error(e.response, ctx)) from None
     except Exception as e:  # model or network failure: report it without echoing the request
         raise HTTPException(502, f"The model call failed: {type(e).__name__}") from None
+
+
+_OPENROUTER_HINTS = {
+    400: "the request was refused; the model id may be wrong or no longer offered",
+    401: "OpenRouter rejected the API key; check it in Settings",
+    402: "your OpenRouter account is out of credits; add credits or pick a free model",
+    403: "this key is not allowed to use that model (or the input was flagged)",
+    404: "OpenRouter does not know this model id; pick another model or fix backend/config/models.yaml",
+    408: "the model took too long; try again",
+    429: "rate limited; wait a minute, or pick a non-free model",
+}
+
+
+_ANTHROPIC_HINTS = {
+    400: "the request was refused; check the model id",
+    401: "Anthropic rejected the API key; check it in Settings",
+    403: "this key is not allowed to use that model",
+    404: "Anthropic does not know this model id; pick a Claude model in Settings",
+    413: "the request is too large",
+    429: "rate limited; wait a minute and try again",
+    529: "Anthropic is overloaded right now; try again shortly",
+}
+
+
+def _anthropic_error(e, ctx: CoachContext) -> str:
+    status = e.status_code
+    detail = ""
+    try:
+        detail = str(((e.body or {}).get("error") or {}).get("message") or "")[:200]
+    except Exception:
+        pass
+    if status == 400 and "credit" in detail.lower():
+        hint = "your Anthropic account has no credits; add some at console.anthropic.com (Plans & Billing)"
+    else:
+        hint = _ANTHROPIC_HINTS.get(status, "the Anthropic API had a problem; try again")
+    model = ctx.model if ctx else ""
+    return f"The model call failed ({status}, model {model}): {hint}." + (f" Anthropic says: {detail}" if detail else "")
+
+
+def _openrouter_error(response, ctx: CoachContext) -> str:
+    """A readable reason from OpenRouter's error body (its message, never the request or the key)."""
+    status = response.status_code
+    detail = ""
+    try:
+        detail = str((response.json().get("error") or {}).get("message") or "")[:200]
+    except Exception:
+        pass
+    hint = _OPENROUTER_HINTS.get(status, "the model provider had a problem; try again or pick another model")
+    model = ctx.model if ctx else ""
+    return f"The model call failed ({status}, model {model}): {hint}." + (f" OpenRouter says: {detail}" if detail else "")
 
 
 @app.post("/api/coach")
@@ -157,7 +216,7 @@ def coach_state(thread_id: str) -> dict:
 @app.post("/api/coach/roles")
 def coach_roles(turn: CoachTurn) -> dict:
     """Match again after saving more JDs, without reading the resume again: request "match" sends
-    the parent graph straight to the Jobs section (Session 12: one subgraph per left-panel section)."""
+    the parent LangGraph graph straight to the Jobs section (Session 12: one LangGraph subgraph per left-panel section)."""
     if not turn.thread_id:
         raise HTTPException(400, "Build your profile first.")
     cfg = {"configurable": {"thread_id": turn.thread_id}}
@@ -177,17 +236,35 @@ class JobPaste(BaseModel):
     owner: str = "me"
     model: str = "offline"  # reads the title, company and skills; offline uses a skills list
     api_key: str = ""       # embeds the JD for Meaning match; used for this request only, never stored
+    embed_key: str = ""  # optional OpenRouter key used only for embeddings (Meaning match); never stored
 
 
 @app.post("/api/jobs")
 def save_job(paste: JobPaste) -> dict:
-    ctx = CoachContext(model=paste.model, openrouter_api_key=paste.api_key, owner=paste.owner)
+    ctx = CoachContext(model=paste.model, openrouter_api_key=paste.api_key, embedding_api_key=paste.embed_key, owner=paste.owner)
     try:
         return job_store.save_job(paste.text, ctx) | {"usage": usage_summary(ctx)}
     except ValueError as e:
         raise HTTPException(400, str(e)) from None
+    except anthropic.APIStatusError as e:
+        raise HTTPException(502, _anthropic_error(e, ctx)) from None
+    except httpx.HTTPStatusError as e:
+        raise HTTPException(502, _openrouter_error(e.response, ctx)) from None
     except Exception as e:  # model, embedding or database failure: no request details in the message
         raise HTTPException(502, f"Could not save the job description: {type(e).__name__}") from None
+
+
+class JobLink(BaseModel):
+    url: str
+
+
+@app.post("/api/jobs/fetch")
+def fetch_job(link: JobLink) -> dict:
+    """Read one job posting from a link, for the user to review before saving. Nothing is saved here."""
+    try:
+        return {"text": fetch_job_text(link.url)}
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from None
 
 
 @app.get("/api/jobs")
@@ -213,6 +290,7 @@ class ResumeStart(BaseModel):
     job_id: str
     model: str = "offline"
     api_key: str = ""
+    embed_key: str = ""  # optional OpenRouter key used only for embeddings (Meaning match); never stored
     owner: str = "me"
 
 
@@ -223,6 +301,7 @@ class ResumeDecision(BaseModel):
     approve: bool = False    # with "edit": approve the edit in the same step
     model: str = "offline"
     api_key: str = ""
+    embed_key: str = ""  # optional OpenRouter key used only for embeddings (Meaning match); never stored
     owner: str = "me"
 
 
@@ -256,7 +335,7 @@ def resume_start(req: ResumeStart) -> dict:
     if not (coach_graph.get_state(cfg).values or {}).get("profile"):
         raise HTTPException(400, "Build your profile first.")
     job = _find_job(req.job_id, req.owner)
-    ctx = CoachContext(model=req.model, openrouter_api_key=req.api_key, owner=req.owner)
+    ctx = CoachContext(model=req.model, openrouter_api_key=req.api_key, embedding_api_key=req.embed_key, owner=req.owner)
     seen = _seen_errors(cfg)
     _run(lambda: coach_graph.invoke({"request": "resume", "resume_job": job}, cfg, context=ctx), ctx)
     return _resume_reply(req.thread_id, cfg, ctx, seen)
@@ -269,7 +348,7 @@ def resume_decide(d: ResumeDecision) -> dict:
         raise HTTPException(409, "There is no resume waiting for your decision.")
     if d.action not in ("approve", "edit", "reject"):
         raise HTTPException(400, "action must be approve, edit or reject.")
-    ctx = CoachContext(model=d.model, openrouter_api_key=d.api_key, owner=d.owner)
+    ctx = CoachContext(model=d.model, openrouter_api_key=d.api_key, embedding_api_key=d.embed_key, owner=d.owner)
     seen = _seen_errors(cfg)
     decision = {"action": d.action, "text": d.text, "approve": d.approve}
     _run(lambda: coach_graph.invoke(Command(resume=decision), cfg, context=ctx), ctx)
@@ -290,6 +369,7 @@ class InterviewStart(BaseModel):
     job_id: str
     model: str = "offline"
     api_key: str = ""
+    embed_key: str = ""  # optional OpenRouter key used only for embeddings (Meaning match); never stored
     owner: str = "me"
 
 
@@ -298,6 +378,7 @@ class InterviewAnswer(BaseModel):
     answer: str
     model: str = "offline"
     api_key: str = ""
+    embed_key: str = ""  # optional OpenRouter key used only for embeddings (Meaning match); never stored
     owner: str = "me"
 
 
@@ -321,7 +402,7 @@ def interview_start(req: InterviewStart) -> dict:
     if not (coach_graph.get_state(cfg).values or {}).get("profile"):
         raise HTTPException(400, "Build your profile first.")
     job = _find_job(req.job_id, req.owner)
-    ctx = CoachContext(model=req.model, openrouter_api_key=req.api_key, owner=req.owner)
+    ctx = CoachContext(model=req.model, openrouter_api_key=req.api_key, embedding_api_key=req.embed_key, owner=req.owner)
     _run(lambda: coach_graph.invoke({"request": "interview", "interview_job": job}, cfg, context=ctx), ctx)
     return _interview_reply(req.thread_id, cfg, ctx)
 
@@ -331,7 +412,7 @@ def interview_answer(a: InterviewAnswer) -> dict:
     cfg = {"configurable": {"thread_id": a.thread_id}}
     if not any("question" in i.value for i in coach_graph.get_state(cfg).interrupts):
         raise HTTPException(409, "There is no interview question waiting for an answer.")
-    ctx = CoachContext(model=a.model, openrouter_api_key=a.api_key, owner=a.owner)
+    ctx = CoachContext(model=a.model, openrouter_api_key=a.api_key, embedding_api_key=a.embed_key, owner=a.owner)
     _run(lambda: coach_graph.invoke(Command(resume=a.answer), cfg, context=ctx), ctx)
     return _interview_reply(a.thread_id, cfg, ctx)
 
@@ -395,6 +476,7 @@ def import_data(data: ImportFile) -> dict:
 class RecallTurn(BaseModel):
     model: str = "offline"
     api_key: str = ""
+    embed_key: str = ""  # optional OpenRouter key used only for embeddings (Meaning match); never stored
     retriever: str = "lexical"
     owner: str = "me"
 
@@ -407,7 +489,7 @@ def coach_recall(turn: RecallTurn) -> dict:
         raise HTTPException(404, "Nothing remembered yet: build your profile first.")
     thread_id = str(uuid.uuid4())
     cfg = {"configurable": {"thread_id": thread_id}}
-    ctx = CoachContext(model=turn.model, openrouter_api_key=turn.api_key, retriever=turn.retriever, owner=turn.owner)
+    ctx = CoachContext(model=turn.model, openrouter_api_key=turn.api_key, embedding_api_key=turn.embed_key, retriever=turn.retriever, owner=turn.owner)
     out = _run(lambda: coach_graph.invoke({"request": "match"}, cfg, context=ctx), ctx)
     return _reply(thread_id, out, ctx, 0)
 

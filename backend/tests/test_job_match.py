@@ -120,3 +120,10 @@ def test_rank_ignores_results_from_an_earlier_run():
     from app.career.graph import rank_roles
 
     assert [r["job_id"] for r in rank_roles(state)["target_roles"]] == ["new"]
+
+
+def test_job_link_is_found_and_shown_on_matches():
+    from app.career.jobs import job_url
+
+    assert job_url("Link: https://jobs.example.com/123.\n\nData Engineer at Acme") == "https://jobs.example.com/123"
+    assert job_url("no link here") == ""

@@ -1,4 +1,4 @@
-# AGENTS.md -- Rules for cse642-agentic-app
+# AGENTS.md -- Rules for cse642_option3_site
 
 1. **This app belongs to Ping Wu, not a demo persona** -- the landing page and any personal content use the name Ping Wu; never reintroduce the fictional "Jordan Rivera" example.
 2. **Personal content lives in frontend/src/content.js** -- edit that one file to change what the landing page says; the dev server picks it up live.

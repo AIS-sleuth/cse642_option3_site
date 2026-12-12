@@ -4,9 +4,12 @@
 # if a call fails with "model not found", look up the current id and edit this file.
 # You can also paste any OpenRouter id into the "Custom model" box in the app.
 #
+# Ids starting with "claude-" are direct Anthropic ids: they need an Anthropic key (sk-ant-...).
+# An Anthropic key also accepts OpenRouter's Claude ids (anthropic/claude-...), translated for you.
+#
 # "offline" is not a real model: it parses labeled text with no network call and no key.
 # Use it to learn the graph for free; the tests use it too.
-default: google/gemini-3.5-flash-lite
+default: claude-opus-5-5  # Anthropic key does the coaching; OpenRouter only embeds for Meaning match
 models:
   - id: offline
     label: Offline demo (no key, no cost)
@@ -21,5 +24,14 @@ models:
     label: GPT-5.6 Terra (mid tier)
     tier: mid
   - id: anthropic/claude-opus-5.5
-    label: Claude Opus 5.5 (high end)
+    label: Claude Opus 5.5 via OpenRouter (high end)
     tier: high
+  - id: claude-opus-5-5
+    label: Claude Opus 5.5 (Anthropic key)
+    tier: anthropic
+  - id: claude-sonnet-5-5
+    label: Claude Sonnet 5.5 (Anthropic key)
+    tier: anthropic
+  - id: claude-haiku-5-5
+    label: Claude Haiku 5.5 (Anthropic key, cheapest)
+    tier: anthropic

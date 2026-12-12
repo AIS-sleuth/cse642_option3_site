@@ -5,12 +5,13 @@ import { useEffect, useState } from "react";
 // Session 9: build a profile from a pasted resume or six questions.
 // Session 10: paste the job descriptions you found (saved, and embedded when you give a key),
 // then match your profile against them in parallel: ranked roles, skill gaps, three first steps.
-// Session 11: pick a saved JD, the graph tailors your resume in a bounded loop, then pauses
+// Session 11: pick a saved JD, the LangGraph graph tailors your resume in a bounded loop, then pauses
 // (interrupt) for you to approve, edit or reject. Unbacked claims block approval.
 // Session 12: a five-question mock interview with a scorecard; a banner with the supervisor's next
 // best step; memory across sessions (the Store); Export and Import in Settings.
 // Your session is kept by the Postgres checkpointer: this tab remembers its id and picks it back up.
-// Your OpenRouter key stays in this tab's memory and is sent only with your requests.
+// Your OpenRouter or Anthropic key stays in this browser tab's sessionStorage and is sent only with your requests. When the chosen
+// model needs a key and none is set, a prompt at the top of the page asks for it (or offers Offline demo).
 
 const SECTIONS = [
   { id: "profile", label: "Profile" },
@@ -20,6 +21,42 @@ const SECTIONS = [
   { id: "settings", label: "Settings" },
 ];
 const THREAD_KEY = "career-companion-thread";
+
+// API keys live in the browser tab's sessionStorage: they survive a refresh or a code reload, and the
+// browser deletes them when the tab is closed. Never localStorage (that outlives the tab), never a file,
+// never the server's database. Each request sends the key along and the server forgets it afterwards.
+// Default coaching model for each kind of key: Claude on an Anthropic key, the cheap Gemini 3.5 Flash Lite on an OpenRouter key.
+const ANTHROPIC_DEFAULT = "claude-opus-5-5";
+const OPENROUTER_DEFAULT = "google/gemini-3.5-flash-lite"; // cheap default for an OpenRouter key
+const EMBEDDING_MODEL = "openai/text-embedding-3-small"; // Meaning match, always via OpenRouter (backend jobs.py)
+
+// The model to switch to when the key changes, or "" to keep the current one.
+function modelForKey(key, current) {
+  const k = key.trim();
+  const claude = current.startsWith("claude-") || current.startsWith("anthropic/claude-");
+  if (k.startsWith("sk-ant-") && !claude) return ANTHROPIC_DEFAULT;
+  if (k.startsWith("sk-or-") && current.startsWith("claude-")) return OPENROUTER_DEFAULT; // direct Claude ids need an Anthropic key
+  return "";
+}
+
+const KEY_STORE = { main: "career-companion-api-key", meaning: "career-companion-meaning-key" };
+
+function tabGet(name) {
+  try {
+    return sessionStorage.getItem(name) || "";
+  } catch {
+    return ""; // storage blocked: the key still works until the page reloads
+  }
+}
+
+function tabSet(name, value) {
+  try {
+    if (value) sessionStorage.setItem(name, value);
+    else sessionStorage.removeItem(name);
+  } catch {
+    /* storage blocked: keep it in memory only */
+  }
+}
 
 function remember(id) {
   try {
@@ -38,6 +75,19 @@ function recalled() {
   }
 }
 
+// "4 model calls · 12,345 tokens · $0.012": what the last run used, shown under its results.
+function UsageLine({ run }) {
+  if (!run) return null;
+  return (
+    <p className="coach-usage">
+      <small>
+        Last run: {run.calls} model call{run.calls === 1 ? "" : "s"} · {run.tokens.toLocaleString()} tokens · {money(run.cost_usd)}
+        {run.models?.length > 0 && <> · {run.models.join(", ")}</>}
+      </small>
+    </p>
+  );
+}
+
 function money(usd) {
   if (!usd) return "$0";
   return usd < 0.01 ? `$${usd.toFixed(5)}` : `$${usd.toFixed(3)}`;
@@ -48,7 +98,7 @@ export default function Coach() {
   const [models, setModels] = useState([]);
   const [model, setModel] = useState("offline");
   const [custom, setCustom] = useState("");
-  const [apiKey, setApiKey] = useState("");
+  const [apiKey, setApiKey] = useState(() => tabGet(KEY_STORE.main));
   const [mode, setMode] = useState("resume");
   const [resume, setResume] = useState("");
   const [answer, setAnswer] = useState("");
@@ -59,6 +109,7 @@ export default function Coach() {
   const [roles, setRoles] = useState([]);
   const [plan, setPlan] = useState([]);
   const [jd, setJd] = useState("");
+  const [jdLink, setJdLink] = useState(""); // optional web link for the pasted JD, kept in its text
   const [savedJobs, setSavedJobs] = useState([]);
   const [jobMsg, setJobMsg] = useState("");
   const [notes, setNotes] = useState([]);
@@ -66,6 +117,9 @@ export default function Coach() {
   const [busy, setBusy] = useState(false);
   const [checkingKey, setCheckingKey] = useState(false);
   const [keyCheck, setKeyCheck] = useState(null);
+  const [embedKey, setEmbedKey] = useState(() => tabGet(KEY_STORE.meaning)); // optional OpenRouter key, only for Meaning match embeddings
+  const [embedCheck, setEmbedCheck] = useState(null);
+  const [keyDraft, setKeyDraft] = useState(""); // what is typed in the key prompt, before "Use this key"
   const [lastRun, setLastRun] = useState(null);
   const [health, setHealth] = useState(null);
   const [resumeJobId, setResumeJobId] = useState("");
@@ -82,6 +136,13 @@ export default function Coach() {
   const [dataMsg, setDataMsg] = useState("");
 
   const chosenModel = custom.trim() || model;
+  const isClaude = (id) => id.startsWith("claude-") || id.startsWith("anthropic/claude-");
+  const keyProvider = apiKey.trim().startsWith("sk-ant-") ? "Anthropic" : "OpenRouter";
+  // Meaning match (embeddings) always needs an OpenRouter key: the dedicated one if given, else the main
+  // key when that is an OpenRouter key. Everything else works with an OpenRouter or an Anthropic key.
+  const isOpenRouterKey = (k) => k.trim().startsWith("sk-or-");
+  const meaningKey = isOpenRouterKey(embedKey) ? embedKey.trim() : isOpenRouterKey(apiKey) ? apiKey.trim() : "";
+  const meaningKeySource = isOpenRouterKey(embedKey) ? "the Meaning match key" : meaningKey ? "your main OpenRouter key" : "";
   const needsKey = chosenModel !== "offline";
 
   function apply(data) {
@@ -124,11 +185,19 @@ export default function Coach() {
     fetch("/api/jobs").then((r) => r.json()).then((d) => setSavedJobs(d.jobs || [])).catch(() => {});
   }
 
+  useEffect(() => tabSet(KEY_STORE.main, apiKey.trim()), [apiKey]);
+  // A new kind of key picks its default model: Claude Opus 5.5 (Anthropic) or free Gemma 4 (OpenRouter).
+  useEffect(() => {
+    const next = modelForKey(apiKey, chosenModel);
+    if (next) { setCustom(""); setModel(next); }
+  }, [keyProvider, apiKey !== ""]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => tabSet(KEY_STORE.meaning, embedKey.trim()), [embedKey]);
+
   useEffect(() => {
     loadJobs();
     fetch("/api/models")
       .then((r) => r.json())
-      .then((m) => { setModels(m.models); setModel(m.default); })
+      .then((m) => { setModels(m.models); setModel(modelForKey(tabGet(KEY_STORE.main), m.default) || m.default); })
       .catch(() => setError("Backend not reachable."));
     fetch("/api/health").then((r) => r.json()).then(setHealth).catch(() => {});
     const saved = recalled();
@@ -157,7 +226,7 @@ export default function Coach() {
       const r = await fetch(url, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ model: chosenModel, api_key: apiKey, retriever, ...body }),
+        body: JSON.stringify({ model: chosenModel, api_key: apiKey, embed_key: embedKey, retriever, ...body }),
       });
       const data = await r.json();
       if (!r.ok) throw new Error(data.detail || r.statusText);
@@ -234,12 +303,45 @@ export default function Coach() {
 
   async function saveJd() {
     setJobMsg("");
-    const data = await post("/api/jobs", { text: jd });
+    const link = jdLink.trim();
+    const text = link && !jd.includes(link) ? `Link: ${link}\n\n${jd}` : jd;
+    const data = await post("/api/jobs", { text });
     if (!data) return;
-    setJobMsg(`Saved: ${data.title}${data.embedded ? " (embedded for Meaning match)" : " (word match only: add your key in Settings to embed it)"}`);
+    setJobMsg(`Saved: ${data.title}${data.embedded ? " (embedded for Meaning match)" : (meaningKey ? " (not embedded: check the OpenRouter key)" : " (word match only: add an OpenRouter key for Meaning match to embed it)")}`);
     if (data.usage) setLastRun({ ...data.usage, model: chosenModel });
     setJd("");
+    setJdLink("");
     loadJobs();
+  }
+
+  // Read one posting from its link (backend fetches that one page); the user checks it, then saves.
+  async function readFromLink() {
+    setBusy(true);
+    setJobMsg("");
+    setError("");
+    try {
+      const r = await fetch("/api/jobs/fetch", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ url: jdLink.trim() }),
+      });
+      const data = await r.json();
+      if (!r.ok) throw new Error(data.detail || r.statusText);
+      setJd(data.text);
+      setJobMsg("Read the posting. Check the text below (trim anything that is not the job), then press Save this job.");
+    } catch (e) {
+      setJobMsg(String(e.message || e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function goAddJob() {
+    setSection("jobs");
+    setTimeout(() => {
+      document.getElementById("add-job")?.scrollIntoView({ behavior: "smooth", block: "center" });
+      document.getElementById("jd-link")?.focus();
+    }, 0);
   }
 
   async function deleteJd(id) {
@@ -247,23 +349,40 @@ export default function Coach() {
     loadJobs();
   }
 
-  async function testApiKey() {
+  async function testApiKey(key = apiKey, setResult = setKeyCheck) {
     setCheckingKey(true);
-    setKeyCheck(null);
+    setResult(null);
     try {
       const r = await fetch("/api/coach/test-key", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ api_key: apiKey }),
+        body: JSON.stringify({ api_key: key }),
       });
       const data = await r.json();
       if (!r.ok) throw new Error(data.detail || r.statusText);
-      setKeyCheck({ ok: true, message: "API key is valid." });
+      setResult({ ok: true, message: "API key is valid." });
     } catch (e) {
-      setKeyCheck({ ok: false, message: String(e.message || e) });
+      setResult({ ok: false, message: String(e.message || e) });
     } finally {
       setCheckingKey(false);
     }
+  }
+
+  // The key prompt: the key is kept in this tab's sessionStorage (see KEY_STORE): it survives a refresh,
+  // and is gone when the tab closes. Nothing is written to disk or to the server.
+  function applyKey(e) {
+    e.preventDefault();
+    const key = keyDraft.trim();
+    if (!key) return;
+    setApiKey(key);
+    setKeyDraft("");
+    // An Anthropic key only reaches Claude: switch to a direct Claude model if another is selected.
+    testApiKey(key);
+  }
+
+  function chooseOffline() {
+    setCustom("");
+    setModel("offline");
   }
 
   function startOver(next) {
@@ -303,12 +422,41 @@ export default function Coach() {
           ))}
         </nav>
         <p className="coach-meta">
-          Model: <strong>{chosenModel}</strong>
+          Coaching model: <strong>{(models.find((m) => m.id === chosenModel) || {}).label || chosenModel}</strong>
+          {chosenModel !== "offline" && <><br /><small>{chosenModel} · via {chosenModel.startsWith("claude-") ? "Anthropic" : "OpenRouter"}{chosenModel.endsWith(":free") ? " · free, rate-limited" : ""}</small></>}
+          <br />Meaning match model: <small>{EMBEDDING_MODEL} · via OpenRouter</small>
+          <br />API key: {!needsKey ? "not needed (offline)" : apiKey ? (
+            <>
+              {checkingKey ? "checking…" : keyCheck && !keyCheck.ok ? <span className="coach-error">not valid</span> : <span className="coach-ok">{keyProvider} key set for this tab</span>}
+              {" "}<button type="button" className="coach-link" onClick={() => setSection("settings")}>Change</button>
+            </>
+          ) : <span className="coach-error">needed</span>}
+          <br />Meaning match: {meaningKey ? <span className="coach-ok">OpenRouter key set</span> : <button type="button" className="coach-link" onClick={() => setSection("settings")}>needs an OpenRouter key</button>}
           {health && <><br />Saved in: {health.checkpointer === "postgres" ? "Postgres" : "memory (lost on restart)"}</>}
         </p>
       </aside>
 
       <main className="coach-main">
+        {needsKey && !apiKey && (
+          <form className="coach-keybox" onSubmit={applyKey}>
+            <p><strong>Enter your OpenRouter or Anthropic API key</strong> to use <strong>{chosenModel}</strong>.</p>
+            <div className="coach-keyrow">
+              <input className="coach-input" type="password" autoComplete="off" placeholder="sk-or-… or sk-ant-…" value={keyDraft} onChange={(e) => setKeyDraft(e.target.value)} aria-label="OpenRouter or Anthropic API key" />
+              <button type="submit" disabled={!keyDraft.trim()}>Use this key</button>
+              <button type="button" className="coach-quiet" onClick={chooseOffline}>Use Offline demo instead</button>
+            </div>
+            <small>
+              Kept in this browser tab only (it survives a refresh, and is erased when you close the tab) and sent only with your requests.
+              An <a href="https://openrouter.ai/keys" target="_blank" rel="noreferrer">OpenRouter key</a> (sk-or-…) reaches any
+              model; an <a href="https://console.anthropic.com/settings/keys" target="_blank" rel="noreferrer">Anthropic key</a> (sk-ant-…)
+              calls Claude directly and switches you to a Claude model. A claude.ai subscription is not an API key. Set a
+              spending limit on either account. Offline demo is free and private, with sample answers.
+            </small>
+          </form>
+        )}
+        {needsKey && apiKey && keyCheck && !keyCheck.ok && (
+          <p className="coach-error" role="alert">API key check failed: {keyCheck.message} <button type="button" className="coach-link" onClick={() => { setApiKey(""); setKeyCheck(null); }}>Enter it again</button></p>
+        )}
         {nextStep && (
           <div className="coach-banner" role="status">
             <span><strong>Next:</strong> {nextStep.text}</span>
@@ -349,14 +497,22 @@ export default function Coach() {
                 <button onClick={() => setSection("jobs")}>See roles that fit →</button>
               </div>
             )}
+            {profile && <UsageLine run={lastRun} />}
           </section>
         )}
 
         {section === "jobs" && (
           <section>
             <h1>Jobs & Roles</h1>
-            <p className="intro">Paste the job descriptions you found. Copy and paste only: never scrape job sites.</p>
-            <textarea rows={6} value={jd} onChange={(e) => setJd(e.target.value)} placeholder="Paste a job description you found: the title, company and the whole text" />
+            <p className="intro">
+              Add the jobs you found: paste the posting's link and press <strong>Read from link</strong>, or paste the
+              description itself. Check the text, then save. One page at a time, only when you ask: no crawling.
+            </p>
+            <div className="coach-keyrow" id="add-job">
+              <input id="jd-link" className="coach-input" type="url" value={jdLink} onChange={(e) => setJdLink(e.target.value)} placeholder="Job link: https://…" aria-label="Job link" />
+              <button type="button" disabled={busy || !/^https?:\/\//.test(jdLink.trim())} onClick={readFromLink}>Read from link</button>
+            </div>
+            <textarea rows={8} value={jd} onChange={(e) => setJd(e.target.value)} placeholder="…or paste the job description: the title, company and the whole text" />
             <button disabled={busy || jd.trim().length < 40} onClick={saveJd}>Save this job</button>
             {jobMsg && <p role="status">{jobMsg}</p>}
             <h2>Saved jobs</h2>
@@ -364,7 +520,7 @@ export default function Coach() {
               <ul className="coach-list">
                 {savedJobs.map((j) => (
                   <li key={j.job_id}>
-                    <span><strong>{j.title}</strong>{j.company ? `, ${j.company}` : ""}<br /><small>{j.skills.join(", ") || "no skills found"}{j.embedded ? "" : " · not embedded"}</small></span>
+                    <span><strong>{j.url ? <a href={j.url} target="_blank" rel="noreferrer">{j.title}</a> : j.title}</strong>{j.company ? `, ${j.company}` : ""}<br /><small>{j.skills.join(", ") || "no skills found"}{j.embedded ? "" : " · not embedded"}</small></span>
                     <button className="coach-quiet" onClick={() => deleteJd(j.job_id)} aria-label={`Delete ${j.title}`}>Delete</button>
                   </li>
                 ))}
@@ -375,16 +531,30 @@ export default function Coach() {
             <fieldset className="coach-field">
               <legend>Search with</legend>
               <label><input type="radio" name="retriever" checked={retriever === "lexical"} onChange={() => setRetriever("lexical")} /> Word match (offline, free)</label>
-              <label><input type="radio" name="retriever" checked={retriever === "pgvector"} onChange={() => setRetriever("pgvector")} /> Meaning match (pgvector: needs your key, and jobs saved with it)</label>
+              <label><input type="radio" name="retriever" checked={retriever === "pgvector"} onChange={() => setRetriever("pgvector")} /> Meaning match (pgvector: needs an OpenRouter key, and jobs saved with it)</label>
+              {retriever === "pgvector" && (meaningKey ? (
+                <p><small className="coach-ok">Using {meaningKeySource} for Meaning match.</small></p>
+              ) : (
+                <div className="coach-keyrow">
+                  <input className="coach-input" type="password" autoComplete="off" placeholder="OpenRouter key for Meaning match: sk-or-…" value={embedKey} onChange={(e) => { setEmbedKey(e.target.value); setEmbedCheck(null); }} aria-label="OpenRouter key for Meaning match" />
+                  {embedKey.trim() && !isOpenRouterKey(embedKey) && <small className="coach-error">Meaning match needs an OpenRouter key (sk-or-…).</small>}
+                </div>
+              ))}
             </fieldset>
-            <button disabled={busy || !profile} onClick={matchAgain}>{profile ? "Match my profile" : "Build your profile first"}</button>
+            <button disabled={busy || !profile || (retriever === "pgvector" && !meaningKey)} onClick={matchAgain}>{profile ? "Match my profile" : "Build your profile first"}</button>
             {notes.length > 0 && <p className="coach-note">{notes.join(" ")}</p>}
             {roles.length > 0 && (
               <>
                 <h2>Roles that fit you</h2>
+                {roles.some((r) => !r.job_id.startsWith("jd-")) && (
+                  <p className="coach-note">
+                    These include fictional demo postings, used until you save real jobs.{" "}
+                    <button type="button" className="coach-link" onClick={goAddJob}>Add a real job</button> (a link or the text), then press Match my profile again.
+                  </p>
+                )}
                 <div className="coach-table">
                   <table>
-                    <thead><tr><th>Role</th><th>Match</th><th>You have</th><th>To learn</th></tr></thead>
+                    <thead><tr><th>Role</th><th>Match</th><th>You have</th><th>To learn</th><th>Link</th></tr></thead>
                     <tbody>
                       {roles.map((r) => (
                         <tr key={r.job_id}>
@@ -392,6 +562,9 @@ export default function Coach() {
                           <td>{Math.round(r.match_score * 100)}%</td>
                           <td>{r.matched_skills.join(", ") || "—"}</td>
                           <td>{r.missing_skills.join(", ") || "Nothing: apply!"}</td>
+                          <td>{r.url ? <a href={r.url} target="_blank" rel="noreferrer">Open job ↗</a> : (r.job_id.startsWith("jd-")
+                            ? <small>no link saved</small>
+                            : <button type="button" className="coach-link" onClick={goAddJob}>Demo: add a real job ↑</button>)}</td>
                         </tr>
                       ))}
                     </tbody>
@@ -399,6 +572,7 @@ export default function Coach() {
                 </div>
               </>
             )}
+            {roles.length > 0 && <UsageLine run={lastRun} />}
             {plan.length > 0 && (
               <>
                 <h2>Your next three steps</h2>
@@ -523,20 +697,40 @@ export default function Coach() {
               <select value={model} onChange={(e) => setModel(e.target.value)}>
                 {models.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
               </select>
-              <input className="coach-input" placeholder="or a custom OpenRouter model id" value={custom} onChange={(e) => setCustom(e.target.value)} />
+              <input className="coach-input" placeholder="or a custom model id (OpenRouter id, or claude-… with an Anthropic key)" value={custom} onChange={(e) => setCustom(e.target.value)} />
               <small>The list comes from backend/config/models.yaml.</small>
             </fieldset>
             <p className="coach-privacy">
               <strong>Privacy:</strong> your resume, answers and job descriptions are sent to the model you pick, through
-              OpenRouter. <strong>Offline demo</strong> is the private option: nothing leaves this computer.
+              OpenRouter or, with an Anthropic key, straight to Anthropic. <strong>Offline demo</strong> is the private option: nothing leaves this computer.
             </p>
             {needsKey && (
               <fieldset className="coach-field">
-                <legend>OpenRouter key</legend>
-                <input className="coach-input" type="password" autoComplete="off" placeholder="sk-or-…" value={apiKey} onChange={(e) => { setApiKey(e.target.value); setKeyCheck(null); }} />
-                <button type="button" disabled={checkingKey || busy || !apiKey.trim()} onClick={testApiKey}>{checkingKey ? "Checking key…" : "Test API key"}</button>
+                <legend>API key (OpenRouter or Anthropic)</legend>
+                <input className="coach-input" type="password" autoComplete="off" placeholder="sk-or-… or sk-ant-…" value={apiKey} onChange={(e) => { setApiKey(e.target.value); setKeyCheck(null); }} />
+                <button type="button" disabled={checkingKey || busy || !apiKey.trim()} onClick={() => testApiKey()}>{checkingKey ? "Checking key…" : "Test API key"}</button>
                 {keyCheck && <p role={keyCheck.ok ? "status" : "alert"} className={keyCheck.ok ? "coach-ok" : "coach-error"}>{keyCheck.message}</p>}
-                <small>Your key stays in this tab, is sent only with your requests, and is never saved.</small>
+                {apiKey.trim().startsWith("sk-ant-") && !isClaude(chosenModel) && (
+                  <p className="coach-error" role="alert">An Anthropic key only works with Claude models: pick one of the "Anthropic key" models above.</p>
+                )}
+                <small>Your key stays in this browser tab until you close it, is sent only with your requests, and is never saved on the server. Meaning match (embeddings) needs an OpenRouter key.</small>
+                {(apiKey || embedKey) && <p><button type="button" className="coach-quiet" onClick={() => { setApiKey(""); setEmbedKey(""); setKeyCheck(null); setEmbedCheck(null); }}>Forget my keys now</button></p>}
+              </fieldset>
+            )}
+            {(
+              <fieldset className="coach-field">
+                <legend>OpenRouter key for Meaning match</legend>
+                <p><small>
+                  Meaning match always needs an OpenRouter key; everything else works with the main key above (OpenRouter or
+                  Anthropic). Leave this empty to reuse your main key when it is an OpenRouter key. This key is used only to embed job descriptions and your profile, with the cheapest embedding model,
+                  <code>openai/text-embedding-3-small</code> (about $0.02 per million tokens). No OpenRouter chat model is used.
+                </small></p>
+                <input className="coach-input" type="password" autoComplete="off" placeholder="sk-or-…" value={embedKey} onChange={(e) => { setEmbedKey(e.target.value); setEmbedCheck(null); }} aria-label="OpenRouter key for Meaning match" />
+                <button type="button" disabled={checkingKey || busy || !embedKey.trim()} onClick={() => testApiKey(embedKey, setEmbedCheck)}>{checkingKey ? "Checking key…" : "Test this key"}</button>
+                {embedKey.trim().startsWith("sk-ant-") && <p className="coach-error" role="alert">This box needs an OpenRouter key (sk-or-…), not an Anthropic key.</p>}
+                {embedCheck && <p role={embedCheck.ok ? "status" : "alert"} className={embedCheck.ok ? "coach-ok" : "coach-error"}>{embedCheck.message}</p>}
+                <p><small>{meaningKey ? `Meaning match will use ${meaningKeySource}.` : "No OpenRouter key yet: Meaning match is off, Word match still works."}</small></p>
+                <small>Kept in this browser tab until you close it, like your main key. Save jobs after adding it so they get embedded.</small>
               </fieldset>
             )}
             <fieldset className="coach-field">
@@ -549,7 +743,7 @@ export default function Coach() {
               ) : (
                 <p><small>Nothing run yet.</small></p>
               )}
-              <small>Tokens × the model's price, as OpenRouter reports it. Offline demo always costs $0.</small>
+              <small>Tokens × the model's price, as OpenRouter reports it (Anthropic list prices for direct Claude). Offline demo always costs $0.</small>
             </fieldset>
             <fieldset className="coach-field">
               <legend>Your data</legend>
