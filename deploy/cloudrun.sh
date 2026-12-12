@@ -26,6 +26,12 @@ TAG="$(git rev-parse --short HEAD 2>/dev/null || date +%s)"
 TIMEOUT=600   # seconds; a long coaching reply from a large model can take a few minutes
 
 cd "$(dirname "$0")/.."
+if ! gcloud projects describe "$PROJECT_ID" >/dev/null 2>&1; then
+  echo "Project '$PROJECT_ID' was not found for $(gcloud config get-value account 2>/dev/null)." >&2
+  echo "Set PROJECT_ID to the project ID (not the name) of one of these:" >&2
+  gcloud projects list --format='table(projectId, name)' >&2
+  exit 1
+fi
 gcloud config set project "$PROJECT_ID" >/dev/null 2>&1
 
 enable_apis() {

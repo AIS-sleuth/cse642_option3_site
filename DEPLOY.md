@@ -96,14 +96,27 @@ LangGraph creates its own checkpoint and Store tables on the backend's first sta
 
 ## 2. Google Cloud
 
-1. In the [console](https://console.cloud.google.com), pick or create a project and make sure
-   billing is linked. Note the **project ID** (not the name).
-2. Open Cloud Shell (the `>_` button top right) and run:
+1. Give this app its own project, so it stays apart from your other projects (billing, secrets, logs):
+   1. Open [console.cloud.google.com](https://console.cloud.google.com) and sign in.
+   2. Click the project picker in the top bar (it shows the current project's name), then **New project**.
+   3. Project name: `CSE642 Option 3`. Under the name, the console shows a **Project ID**. Press **Edit**
+      to set it to something like `cse642-option3-site` (lowercase letters, digits and hyphens only; unique
+      across Google Cloud, so add digits if it's taken). Write the ID down: the script needs the ID, not the name.
+   4. Choose your **Billing account**, leave Location as it is, and press **Create**.
+   5. When the notification says it's ready, pick the new project in the project picker. Check that the
+      top bar now shows `CSE642 Option 3` before you do anything else.
+   6. Billing check: menu (top left) > **Billing**. If it says the project has no billing account,
+      press **Link a billing account**.
+   7. Budget: **Billing** > **Budgets & alerts** > **Create budget**. Scope it to this project only,
+      set an amount such as $10, keep the 50 / 90 / 100% alerts, and press **Finish**.
+   You don't need to turn on any APIs by hand: the script does that.
+2. Open Cloud Shell (the `>_` **Activate Cloud Shell** button top right; press **Authorize** if asked) and run
+   (`-b gcp-deploy` deploys that branch; leave it out to deploy `main`):
 
 ```bash
-git clone https://github.com/AIS-sleuth/cse642_option3_site.git
+git clone -b gcp-deploy https://github.com/AIS-sleuth/cse642_option3_site.git
 cd cse642_option3_site
-export PROJECT_ID=your-project-id
+export PROJECT_ID=cse642-option3-site   # your project ID from step 1
 export REGION=us-central1
 ./deploy/cloudrun.sh setup     # paste the Session pooler string from step 1.2 when it asks
 ```
