@@ -13,6 +13,7 @@ from sse_starlette.sse import EventSourceResponse  # noqa: E402
 
 from . import state, storage  # noqa: E402
 import logging  # noqa: E402
+from urllib.parse import urlsplit  # noqa: E402
 import os  # noqa: E402
 
 from .career.graph import compile_with_memory, postgres_checkpointer, postgres_store  # noqa: E402
@@ -264,6 +265,9 @@ def fetch_job(link: JobLink) -> dict:
     try:
         return {"text": fetch_job_text(link.url)}
     except ValueError as e:
+        # Logged so `./deploy/cloudrun.sh logs` shows why a link failed (often: the site blocks cloud servers).
+        cause = f" ({type(e.__cause__ or e.__context__).__name__})" if (e.__cause__ or e.__context__) else ""
+        logging.getLogger("uvicorn.error").warning("[jobs/fetch] %s: %s%s", urlsplit(link.url).netloc, e, cause)
         raise HTTPException(400, str(e)) from None
 
 

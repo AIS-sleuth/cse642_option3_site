@@ -508,6 +508,11 @@ export default function Coach() {
               Add the jobs you found: paste the posting's link and press <strong>Read from link</strong>, or paste the
               description itself. Check the text, then save. One page at a time, only when you ask: no crawling.
             </p>
+            <p className="coach-usage">
+              Some sites, such as LinkedIn, Indeed and Glassdoor, ask for a sign-in before they show a job to a server, so
+              Read from link can fail on the online site even when the link opens in your browser. Then copy the job text
+              from your browser and paste it below, or use the company's own careers page link ("Apply on company website").
+            </p>
             <div className="coach-keyrow" id="add-job">
               <input id="jd-link" className="coach-input" type="url" value={jdLink} onChange={(e) => setJdLink(e.target.value)} placeholder="Job link: https://…" aria-label="Job link" />
               <button type="button" disabled={busy || !/^https?:\/\//.test(jdLink.trim())} onClick={readFromLink}>Read from link</button>

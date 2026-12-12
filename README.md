@@ -57,7 +57,8 @@ The first start takes a few minutes. Then open **http://localhost:5173/coach**.
 3. **Jobs & Roles**: paste a job's link and press **Read from link** (or paste the description
    itself), check the text, press **Save this job**, then **Match my profile**. The app reads one
    page only when you ask, and never crawls. Sites that need a login or block apps (LinkedIn,
-   Indeed) won't read: paste the text for those.
+   Indeed) won't read: paste the text for those. On the Google Cloud site this happens more often
+   (LinkedIn asks cloud servers to sign in even when your laptop can read the same link).
 4. **Resume**: pick a job, tailor, read the flags, edit, approve.
 5. **Interview**: pick a job and answer five questions. Read your scorecard.
 

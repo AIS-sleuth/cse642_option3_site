@@ -45,6 +45,21 @@ def test_blocked_site_says_paste_instead():
         fetch_job_text("https://www.linkedin.com/jobs/view/1", c)
 
 
+def test_redirect_to_a_sign_in_page_says_paste_instead():
+    """LinkedIn sends cloud servers to its /authwall: say so, and never read the login page as a job."""
+    def site(req):
+        if req.url.path.startswith("/jobs/"):
+            return httpx.Response(302, headers={"location": "https://www.linkedin.com/authwall?trk=x"})
+        return httpx.Response(200, text=PLAIN_PAGE, headers={"content-type": "text/html"})
+    with pytest.raises(ValueError, match="sign-in.*paste"):
+        fetch_job_text("https://www.linkedin.com/jobs/view/1", client(site))
+
+
+def test_status_999_says_sign_in():
+    with pytest.raises(ValueError, match="sign-in"):
+        fetch_job_text("https://www.linkedin.com/jobs/view/1", client(lambda req: httpx.Response(999, text="")))
+
+
 @pytest.mark.parametrize("url", ["file:///etc/passwd", "ftp://x.example.com/a", "jobs.example.com"])
 def test_only_web_links(url):
     with pytest.raises(ValueError, match="http"):

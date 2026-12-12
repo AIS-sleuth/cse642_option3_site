@@ -19,6 +19,12 @@ from urllib.parse import urljoin, urlparse
 
 import httpx
 
+# Sites such as LinkedIn, Indeed and Glassdoor show job pages to home connections but ask servers in
+# cloud data centers (like this app on Google Cloud) to sign in. The app never signs in for anyone.
+NEEDS_SIGN_IN = ("That site wants a sign-in before it shows the job to apps like this one (LinkedIn often does). "
+                 "Copy the job text from your browser and paste it below instead.")
+SIGN_IN = re.compile(r"(authwall|login|signin|sign-in|sign_in|checkpoint)", re.I)
+
 MAX_BYTES = 2_000_000
 MAX_REDIRECTS = 5
 TIMEOUT = 15.0
@@ -151,9 +157,11 @@ def fetch_job_text(url: str, client: httpx.Client | None = None) -> str:
             with client.stream("GET", url) as r:
                 if r.is_redirect:
                     url = urljoin(url, r.headers.get("location", ""))
+                    if SIGN_IN.search(urlparse(url).path):  # e.g. LinkedIn's /authwall: don't read a login page as a job
+                        raise ValueError(NEEDS_SIGN_IN)
                     continue
                 if r.status_code in (401, 403, 429, 999):
-                    raise ValueError("That site does not let apps read its pages (it wants a login or blocks bots). Copy and paste the job text instead.")
+                    raise ValueError(NEEDS_SIGN_IN)
                 if r.status_code == 404:
                     raise ValueError("That page was not found (404). Check the link.")
                 if r.status_code >= 400:

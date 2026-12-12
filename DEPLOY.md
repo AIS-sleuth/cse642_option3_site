@@ -200,5 +200,7 @@ If you add a new file to `supabase/migrations/` later, run it once in the Supaba
   Anyone could spend it through `/ask`. Visitors type their own key in /coach, and the Offline demo needs none.
 - **Read from link** fetches job pages from the backend. It refuses private and internal addresses
   (including Cloud Run's metadata server), so a visitor can't use it to look inside Google Cloud.
+  On Cloud Run it fails for sites that ask cloud servers to sign in, such as LinkedIn, even though the
+  same link reads fine when you run locally. The Jobs page says so: copy and paste the job text instead.
 - Both services scale to zero and are capped at 2 instances, so an idle site costs close to nothing.
   Set a [budget alert](https://console.cloud.google.com/billing/budgets) anyway.
