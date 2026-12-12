@@ -45,7 +45,7 @@ step you run by hand), **Open**.
 | G6 | Where to set the Supabase region. | Chosen only when the project is created. | It's on the New project form; it can't be changed later and doesn't need to be. The pooler hostname shows the region. | Decision |
 | G7 | Cloud Build 403: compute service account lacks `storage.objects.get` on the `_cloudbuild` bucket. | New Google Cloud projects no longer give the default compute service account broad rights, and Cloud Build runs as that account. | `gcloud projects add-iam-policy-binding cse642-final-option3 --member=serviceAccount:98393583599-compute@developer.gserviceaccount.com --role=roles/cloudbuild.builds.builder --condition=None`, wait a minute, then `./deploy/cloudrun.sh deploy`. The script now grants this itself on a fresh project. | Fixed |
 | G8 | Build log warnings: "Running pip as the 'root' user…" and "A new release of pip is available". | pip's standard notices inside a Docker build. Not errors: the build carried on. | Silenced in both backend Dockerfiles (`PIP_ROOT_USER_ACTION=ignore`, `PIP_DISABLE_PIP_VERSION_CHECK=1`). | Fixed |
-| G9 | First deploy succeeded, but `/api/health` said `"db": false` while `"checkpointer": "postgres"`. | Both use the same Supabase string, so the string is right. The health check gave the database only 2 seconds, and the first TLS connection from a cold Cloud Run instance to Supabase's pooler can take longer. | Connect timeout raised to 5 s in `backend/app/storage.py`, and the failure reason now goes to the logs (`./deploy/cloudrun.sh logs`). Re-run `./deploy/cloudrun.sh status` to check again. | Fixed (needs a redeploy) |
+| G9 | Deploy succeeded, but `/api/health` said `"db": false` while `"checkpointer": "postgres"`. | Logs (`./deploy/cloudrun.sh logs`) showed `EMAXCONNSESSION max clients reached in session mode - pool_size: 15`. Supabase's free Session pooler allows 15 connections; the backend opened two pools of 4 per server, so an old and a new server during a deploy (or two servers under load) used them all, and the health check's own connection was refused. | The checkpointer and the Store now share one pool per server, at most 3 connections and down to 1 when idle (`backend/app/career/graph.py`, `DB_POOL_MAX` to change). Health check timeout also raised to 5 s with the reason logged (`backend/app/storage.py`). | Fixed (needs a redeploy) |
 
 ## Deployed
 
@@ -54,7 +54,7 @@ step you run by hand), **Open**.
 
 ## Still open
 
-- Confirm `/api/health` shows `"db": true` after the G9 fix is deployed, then try `/coach` with a key.
+- Confirm `/api/health` shows `"db": true` after the G9 pool fix is deployed, then try `/coach` with a key.
 - Push the latest laptop changes on `gcp-deploy` (`deploy/project.env`, the G3, G7, G8 and G9 fixes, this log), then `git pull && ./deploy/cloudrun.sh deploy` in Cloud Shell.
 - Custom domain (DEPLOY.md step 3) not set up yet.
 - There is no login: every visitor shares the same saved jobs (`owner = "me"`). Fine for a class demo; add auth before real users.

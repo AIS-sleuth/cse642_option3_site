@@ -16,6 +16,7 @@ The conversation path is a loop across invocations: each call appends one answer
 either asks the next question and stops, or extracts. The checkpointer, keyed by
 thread_id, carries the answers between calls.
 """
+import os
 from typing import Literal
 
 from langgraph.checkpoint.memory import InMemorySaver
@@ -328,15 +329,31 @@ def build_graph() -> StateGraph:
 graph = build_graph().compile()
 
 
+_POOLS: dict = {}
+
+
+def _shared_pool(url: str):
+    """One small connection pool per database, shared by the checkpointer and the Store.
+    Supabase's Session pooler allows only about 15 connections in total (free plan). Two default pools
+    held 8 per server, so two Cloud Run servers (or an old and a new one during a deploy) ran out
+    (EMAXCONNSESSION). DB_POOL_MAX sets the size; min_size=1 lets an idle server hold just one."""
+    if url not in _POOLS:
+        from psycopg.rows import dict_row
+        from psycopg_pool import ConnectionPool
+
+        _POOLS[url] = ConnectionPool(
+            url, open=True, min_size=1, max_size=int(os.getenv("DB_POOL_MAX", "3")), max_idle=60,
+            kwargs={"autocommit": True, "prepare_threshold": 0, "row_factory": dict_row},
+        )
+    return _POOLS[url]
+
+
 def postgres_checkpointer(url: str):
     """A checkpointer that keeps every thread in Postgres, so a profile survives restarts.
     setup() creates LangGraph's checkpoint tables the first time; it is safe to call again."""
     from langgraph.checkpoint.postgres import PostgresSaver
-    from psycopg.rows import dict_row
-    from psycopg_pool import ConnectionPool
 
-    pool = ConnectionPool(url, open=True, kwargs={"autocommit": True, "prepare_threshold": 0, "row_factory": dict_row})
-    saver = PostgresSaver(pool)
+    saver = PostgresSaver(_shared_pool(url))
     saver.setup()
     return saver
 
@@ -344,11 +361,8 @@ def postgres_checkpointer(url: str):
 def postgres_store(url: str):
     """Session 12: the Store in the same Postgres. setup() creates its tables once; safe to call again."""
     from langgraph.store.postgres import PostgresStore
-    from psycopg.rows import dict_row
-    from psycopg_pool import ConnectionPool
 
-    pool = ConnectionPool(url, open=True, kwargs={"autocommit": True, "prepare_threshold": 0, "row_factory": dict_row})
-    store = PostgresStore(pool)
+    store = PostgresStore(_shared_pool(url))
     store.setup()
     return store
 
