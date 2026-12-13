@@ -25,5 +25,5 @@ export const content = {
     role: "Contributor",
     linkedin: "https://www.linkedin.com/in/lambertma",
   },
-  credit: { label: "Started from the CSE 642 agentic app course starter", href: "https://github.com/pingwu/cse642-agentic-app" },
+  credit: { label: "Modified and forked from the CSE 642 agentic app course starter", href: "https://github.com/pingwu/cse642-agentic-app" },
 };
