@@ -135,7 +135,8 @@ switch ($Mode) {
   }
   "test" {
     Assert-Docker
-    docker run --rm -e UV_PROJECT_ENVIRONMENT=/tmp/venv -v "${PWD}\backend:/src" -w /src python:3.12-slim `
+    # data/jobs holds the demo postings the matching tests use, mounted where JOBS_DIR points (as in docker-compose.yml)
+    docker run --rm -e UV_PROJECT_ENVIRONMENT=/tmp/venv -e JOBS_DIR=/data/jobs -v "${PWD}\backend:/src" -v "${PWD}\data:/data:ro" -w /src python:3.12-slim `
       sh -c "pip install -q uv && uv sync --frozen -q && uv run pytest -q"
   }
 }
