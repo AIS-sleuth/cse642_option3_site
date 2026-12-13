@@ -45,6 +45,8 @@ needs no `export`. Change that file if you ever deploy to another project.
 | Database secret | `career-database-url` (the Supabase Session pooler string) | Security > Secret Manager |
 | Image storage | Artifact Registry repository `career-companion` | Artifact Registry page |
 | Cloud Shell folder | `~/cse642_option3_site` | where you run the script |
+| Sign-in | Google Identity Platform in the same project; on when the backend has `AUTH_PROJECT_ID` | `./deploy/cloudrun.sh auth` (section 5) |
+| Sign-in methods | **Google only** (chosen 2026-12-12). Email and password can be added any time | `AUTH_PROVIDERS` on the backend (section 5, "Sign-in methods") |
 
 None of these are secret: they only name things. The database password lives in Secret Manager only.
 
@@ -54,6 +56,8 @@ None of these are secret: they only name things. The database password lives in 
 |---|---|---|
 | Supabase connection string (has the DB password) | Google **Secret Manager** as `career-database-url`, via `./deploy/cloudrun.sh secret`. Cloud Run gives it to the backend as `DATABASE_URL`. View it under Security > Secret Manager. | this repo, `frontend/`, plain Cloud Run env vars |
 | OpenRouter or Anthropic API key | Nowhere, locally or on GCP. The coach prompts each user for their own key and keeps it in that browser tab's sessionStorage (erased when the tab closes), sent per request. Keep yours in a password manager. | Cloud Run, this repo |
+| Identity Platform web API key (`AIza...`) | Only in the backend's Cloud Run setting `AUTH_API_KEY`, via `./deploy/cloudrun.sh auth`. Not a secret (every visitor's browser receives it to show sign-in), but kept out of the repo because GitHub flags Google keys. Restrict it (section 5, step 6). | this repo |
+| Passwords of people who sign up | Google Identity Platform only. The app never sees or stores a password. | anywhere |
 | Supabase `anon` / `service_role` keys | Leave them in the Supabase dashboard. The app does not use them (the backend talks to Postgres directly). | anywhere public |
 | Supabase and GCP logins, DB password | A password manager. Cloud Shell signs in through your browser, so no key files are needed. Do not create service-account JSON keys. | this repo, chat |
 
@@ -80,6 +84,11 @@ Needs Docker Desktop running. From the repo folder, the easy way:
 
 The coach asks for your OpenRouter or Anthropic key in the browser when the chosen model needs one, and keeps
 it in that tab's sessionStorage only, erased when the tab closes (or press **Use Offline demo instead**). No key is ever saved to disk.
+
+**No sign-in locally.** Sign-in (section 5) is on only when the backend has `AUTH_PROJECT_ID`, and only
+the Cloud Run service gets it. Locally /coach opens straight away as one shared user (`owner = "me"`),
+exactly as before sign-in was added, and the tests run the same way. To try real sign-in on your laptop,
+see "Sign-in on your laptop (optional)" in section 5.
 
 Or the same thing by hand:
 
@@ -193,10 +202,116 @@ If you add a new file to `supabase/migrations/` later, run it once in the Supaba
 `migrate` only sets up an empty database. Exception: the saved resumes table (`cse642.resumes`) is
 created by the backend itself on first use, so a deploy is enough for that one.
 
+## 5. Sign-in (Google Identity Platform)
+
+Accounts so that each person has their own profile, resumes, roles and sessions. People sign in with
+**Google** (the default, and the only button shown). Email and password can be added later (step 2).
+Free up to 50,000
+monthly active users; there is no SMS or phone sign-in, so nothing is charged per message.
+
+How it works: the page signs people in with the Firebase JS SDK, then sends a short-lived ID token on
+every `/api` call. The backend (`backend/app/auth.py`) checks the token's signature against Google's
+public keys and uses the account id as the owner of all data, whatever the page sends. Sessions carry
+the account in their id, so one account can't open another's session (403). The backend keeps a small
+`cse642.accounts` table (email, sign-in method, role, created, last seen), created on first use.
+
+1. Console > **Identity Platform** (search for it) > **Enable Identity Platform** in project
+   `cse642-final-option3`. Stay on the free tier: do not turn on multi-factor SMS.
+2. Optional, skip it for Google-only sign-in: **Providers > Add a provider > Email / Password**:
+   Enabled, *Allow passwordless login* off. Save. Then run step 7 as
+   `AUTH_PROVIDERS=google,password ./deploy/cloudrun.sh auth` so the page also shows the email form
+   (people must verify their email before they can sign in).
+3. **Providers > Add a provider > Google**: it asks for a **Web Client ID** and **Web Secret**.
+   - Click **Configure screen** first and fill in the consent screen (app name "Career Companion",
+     your email as support and developer contact; audience **External**; publish it to **In production**
+     so anyone with a Google account can sign in. Only basic scopes are used, so no Google review is needed).
+   - APIs & Services > **Credentials > Create credentials > OAuth client ID > Web application**.
+     Authorized JavaScript origins: `https://career-frontend-hd56vtxqka-uc.a.run.app` and
+     `https://www.skillspivot.com`. Authorized redirect URI: `https://cse642-final-option3.firebaseapp.com/__/auth/handler`.
+   - Paste the new client ID and secret into the Google provider. Save.
+4. **Settings > Security > Authorized domains > Add domain**: `career-frontend-hd56vtxqka-uc.a.run.app`
+   and `www.skillspivot.com` (and `skillspivot.com` if you map it too). Leave `localhost` out of production.
+5. **Providers > Application setup details** (right side): copy the `apiKey` value (starts with `AIza`).
+6. Restrict that key: APIs & Services > **Credentials** > the key ("Browser key", auto created) >
+   Application restrictions: **Websites**, add `https://career-frontend-hd56vtxqka-uc.a.run.app/*`,
+   `https://www.skillspivot.com/*` and `https://cse642-final-option3.firebaseapp.com/*`;
+   API restrictions: **Identity Toolkit API** and **Token Service API**. Save.
+7. In Cloud Shell, after `git pull && ./deploy/cloudrun.sh deploy` (the new code must be live first):
+
+   ```bash
+   ./deploy/cloudrun.sh auth        # paste the apiKey; give your email as admin
+   ```
+
+   It turns on the Identity Toolkit API and sets `AUTH_PROJECT_ID`, `AUTH_API_KEY`, `AUTH_DOMAIN`,
+   `ADMIN_EMAILS` and `AUTH_PROVIDERS` (default `google`) on the backend. Later deploys keep them. `./deploy/cloudrun.sh auth off` turns sign-in off.
+8. Open `/coach`: you should see the sign-in screen. Click **Continue with Google** (the first sign-in
+   creates the account). Settings > **Account** shows who you are, Sign out, Delete account and
+   (admins) the list of accounts. With email on, also try Create an account and the verification link.
+
+### Sign-in methods: Google, email and password, or both
+
+The page shows the methods listed in the backend setting `AUTH_PROVIDERS`. This deployment uses
+**Google only**. Each method must also be enabled in Identity Platform > **Providers**, or sign-in with it fails.
+
+| You want | In the console (Providers) | In Cloud Shell |
+|---|---|---|
+| Google only (current) | Google enabled | `AUTH_PROVIDERS=google ./deploy/cloudrun.sh auth` (the default) |
+| Google and email/password | Google and Email / Password enabled | `AUTH_PROVIDERS=google,password ./deploy/cloudrun.sh auth` |
+| Email/password only | Email / Password enabled | `AUTH_PROVIDERS=password ./deploy/cloudrun.sh auth` |
+
+Switching takes effect in a few seconds, with no redeploy (the command only changes the backend setting;
+it asks for the apiKey and admin emails again: press Enter to keep the current ones). Existing accounts keep working.
+With email on, the page also shows Create an account and Forgot password, and new email accounts must
+open a verification link before they can sign in. Locally, put the same line in `backend/.env`.
+
+If Google sign-in says `auth/unauthorized-domain`, the site's host is missing from step 4. If it says
+`redirect_uri_mismatch`, the redirect URI in step 3 is missing from the OAuth client.
+
+### Local and Google Cloud, side by side
+
+| | On your laptop (`run-local`, docker compose) | On Google Cloud (Cloud Run) |
+|---|---|---|
+| Sign-in | Off by default: no `AUTH_PROJECT_ID` | On after `./deploy/cloudrun.sh auth` |
+| Who owns the data | One shared user, `owner = "me"` | Each signed-in account (its id), never what the page sends |
+| Where the setting lives | `backend/.env` (git-ignored), only if you turn it on | Backend Cloud Run env vars; kept across `deploy` |
+| Turn it off | Remove the `AUTH_` lines from `backend/.env`, restart | `./deploy/cloudrun.sh auth off` |
+| Tests (`run-local test`, pytest) | Run with sign-in off; `tests/test_auth.py` fakes Google's token check | Not run on Cloud Run |
+
+Test the app's features locally with sign-in off, and test sign-in itself on the deployed site.
+
+### Sign-in on your laptop (optional)
+
+Only if you want to see the sign-in screen locally, after steps 1 to 5 above are done:
+
+1. Add to `backend/.env` (git-ignored, read by both docker compose files):
+
+   ```
+   AUTH_PROJECT_ID=cse642-final-option3
+   AUTH_API_KEY=AIza...            # the same key as step 5
+   ADMIN_EMAILS=you@example.com    # optional: shows the accounts list in Settings > Account
+   AUTH_PROVIDERS=google           # or google,password (see "Sign-in methods")
+   ```
+
+2. Identity Platform > Settings > Security > **Authorized domains**: add `localhost` for now.
+   If you restricted the key in step 6, also add `http://localhost:5173/*` and `http://localhost:8080/*` to its websites.
+3. `.\run-local.ps1 stop` then `.\run-local.ps1` (the backend reads `.env` only at start), and open
+   http://localhost:5173/coach. Accounts you create here are real accounts in the project (delete them in
+   Identity Platform > **Users**); their data goes to the local database, not Supabase.
+4. When you are done, delete the `AUTH_` lines from `backend/.env`, remove `localhost` from the authorized
+   domains (and the key's websites), and restart.
+
+### Data saved before sign-in
+
+Data saved before sign-in was turned on stays under owner `me`; each account starts fresh (use Settings >
+Export before turning sign-in on, and Import after signing in, to carry it over).
+
+Delete account removes that person's saved roles, resumes, profile memory, sessions, the accounts row and
+their sign-in. Users and sign-in methods can also be managed by hand in Identity Platform > **Users**.
+
 ## Before you share the link
 
-- **There is no login.** Everyone who opens the site works as the same user (`owner = "me"`), so
-  visitors can see each other's saved jobs. Fine for a class demo; add auth before real users.
+- **Turn on sign-in (section 5)** before real users: without it, everyone who opens the site works as
+  the same user (`owner = "me"`) and can see each other's saved jobs and resumes.
 - **Do not put an OpenRouter or Anthropic key on Cloud Run** (`OPENROUTER_API_KEY` or any other).
   Anyone could spend it through `/ask`. Visitors type their own key in /coach, and the Offline demo needs none.
 - **Read from link** fetches job pages from the backend. It refuses private and internal addresses

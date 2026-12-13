@@ -1,4 +1,6 @@
 import { useEffect, useState } from "react";
+import { apiFetch, openApiText, signedInUid, signInEnabled } from "./auth.js";
+import { AccountPanel } from "./SignIn.jsx";
 
 // Career Companion. Left panel: Profile, Jobs & Roles, Settings; Resume (Session 11) and
 // Interview (Session 12) are shown but not open yet.
@@ -62,10 +64,16 @@ function tabSet(name, value) {
   }
 }
 
+// The session id this browser picks back up; one per signed-in account, so accounts never share one.
+function threadKey() {
+  const uid = signedInUid();
+  return uid ? `${THREAD_KEY}:${uid}` : THREAD_KEY;
+}
+
 function remember(id) {
   try {
-    if (id) localStorage.setItem(THREAD_KEY, id);
-    else localStorage.removeItem(THREAD_KEY);
+    if (id) localStorage.setItem(threadKey(), id);
+    else localStorage.removeItem(threadKey());
   } catch {
     /* private window: the session still works until the tab closes */
   }
@@ -73,7 +81,7 @@ function remember(id) {
 
 function recalled() {
   try {
-    return localStorage.getItem(THREAD_KEY);
+    return localStorage.getItem(threadKey());
   } catch {
     return null;
   }
@@ -97,7 +105,7 @@ function money(usd) {
   return usd < 0.01 ? `$${usd.toFixed(5)}` : `$${usd.toFixed(3)}`;
 }
 
-export default function Coach() {
+export default function Coach({ account = null }) {
   const [section, setSection] = useState("profile");
   const [models, setModels] = useState([]);
   const [model, setModel] = useState("offline");
@@ -203,13 +211,13 @@ export default function Coach() {
   }
 
   function loadJobs() {
-    fetch("/api/jobs").then((r) => r.json()).then((d) => setSavedJobs(d.jobs || [])).catch(() => {});
+    apiFetch("/api/jobs").then((r) => r.json()).then((d) => setSavedJobs(d.jobs || [])).catch(() => {});
     loadResumes();
   }
 
   // ---------- Multiple resumes: stored in Postgres (local or Supabase), matched to each role ----------
   function loadResumes() {
-    fetch("/api/resumes").then((r) => r.json()).then((d) => setCvs(d.resumes || [])).catch(() => {});
+    apiFetch("/api/resumes").then((r) => r.json()).then((d) => setCvs(d.resumes || [])).catch(() => {});
   }
 
   // Score the saved resumes against the current roles again whenever either changes (upload, rename,
@@ -218,7 +226,7 @@ export default function Coach() {
   const roleKey = roles.map((ro) => ro.job_id).join("|");
   useEffect(() => {
     if (!cvs.length || !roles.length) return;
-    fetch("/api/resumes/best", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ roles }) })
+    apiFetch("/api/resumes/best", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ roles }) })
       .then((r) => r.json()).then((d) => d.best_resumes && setBestResumes(d.best_resumes)).catch(() => {});
   }, [cvKey, roleKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -256,14 +264,14 @@ export default function Coach() {
   }
 
   async function renameResume() {
-    const r = await fetch(`/api/resumes/${cvRename.resume_id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: cvRename.name }) });
+    const r = await apiFetch(`/api/resumes/${cvRename.resume_id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: cvRename.name }) });
     if (!r.ok) { setError((await r.json()).detail || "Could not rename."); return; }
     setCvRename(null);
     loadResumes();
   }
 
   async function deleteResume(id) {
-    await fetch(`/api/resumes/${id}`, { method: "DELETE" });
+    await apiFetch(`/api/resumes/${id}`, { method: "DELETE" });
     if (resumeFromId === id) setResumeFromId("");
     if (storyResumeId === id) setStoryResumeId("");
     loadResumes();
@@ -276,7 +284,7 @@ export default function Coach() {
     setUploading(`Reading ${file.name} and finding its skills…`);
     const saved = await post("/api/resumes", { filename: file.name, data_b64: await asBase64(file) });
     if (!saved) { setUploading(""); return; }
-    const r = await fetch(`/api/resumes/${saved.resume_id}`);
+    const r = await apiFetch(`/api/resumes/${saved.resume_id}`);
     setUploading("");
     if (!r.ok) return;
     setResume((await r.json()).text);
@@ -285,7 +293,7 @@ export default function Coach() {
   }
 
   async function useForProfile(id) {
-    const r = await fetch(`/api/resumes/${id}`);
+    const r = await apiFetch(`/api/resumes/${id}`);
     if (!r.ok) return;
     const cv = await r.json();
     setResume(cv.text);
@@ -298,7 +306,10 @@ export default function Coach() {
   useEffect(() => { setStoryResumeId(bestResumes[storyJobId]?.resume_id || ""); }, [storyJobId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   function resumeLink(id, name) { // opens the saved resume's text in a new tab
-    return <a href={`/api/resumes/${encodeURIComponent(id)}/text`} target="_blank" rel="noreferrer" title="Open this resume's text in a new tab">{name}</a>;
+    const url = `/api/resumes/${encodeURIComponent(id)}/text`;
+    // With sign-in on, the new tab needs the sign-in token, so the page fetches the text and opens it.
+    const open = signInEnabled() ? (e) => { e.preventDefault(); openApiText(url); } : undefined;
+    return <a href={url} onClick={open} target="_blank" rel="noreferrer" title="Open this resume's text in a new tab">{name}</a>;
   }
 
   function resumePicker(value, onChange, jobId) { // a plain function, not a component: no remount on each render
@@ -325,22 +336,22 @@ export default function Coach() {
 
   useEffect(() => {
     loadJobs();
-    fetch("/api/models")
+    apiFetch("/api/models")
       .then((r) => r.json())
       .then((m) => { setModels(m.models); setModel(modelForKey(tabGet(KEY_STORE.main), m.default) || m.default); })
       .catch(() => setError("Backend not reachable."));
-    fetch("/api/health").then((r) => r.json()).then(setHealth).catch(() => {});
+    apiFetch("/api/health").then((r) => r.json()).then(setHealth).catch(() => {});
     const saved = recalled();
     if (saved) {
-      fetch(`/api/coach/state?thread_id=${encodeURIComponent(saved)}`)
+      apiFetch(`/api/coach/state?thread_id=${encodeURIComponent(saved)}`)
         .then((r) => (r.ok ? r.json() : Promise.reject()))
         .then((data) => { apply(data); if (data.question) setMode("chat"); })
         .catch(() => remember(null));
-      fetch(`/api/resume?thread_id=${encodeURIComponent(saved)}`)
+      apiFetch(`/api/resume?thread_id=${encodeURIComponent(saved)}`)
         .then((r) => (r.ok ? r.json() : Promise.reject()))
         .then(applyResume)
         .catch(() => {});
-      fetch(`/api/interview?thread_id=${encodeURIComponent(saved)}`)
+      apiFetch(`/api/interview?thread_id=${encodeURIComponent(saved)}`)
         .then((r) => (r.ok ? r.json() : Promise.reject()))
         .then(applyInterview)
         .catch(() => {});
@@ -353,7 +364,7 @@ export default function Coach() {
     setBusy(true);
     setError("");
     try {
-      const r = await fetch(url, {
+      const r = await apiFetch(url, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ model: chosenModel, api_key: apiKey, embed_key: embedKey, retriever, ...body }),
@@ -381,7 +392,7 @@ export default function Coach() {
 
   async function recallSession() {
     // A new session that starts from what the Store remembers (Session 12).
-    const r = await fetch("/api/coach/recall", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ retriever }) });
+    const r = await apiFetch("/api/coach/recall", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ retriever }) });
     if (r.ok) apply(await r.json());
   }
 
@@ -396,7 +407,7 @@ export default function Coach() {
   }
 
   async function exportData() {
-    const data = await (await fetch("/api/export")).json();
+    const data = await (await apiFetch("/api/export")).json();
     const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
@@ -423,7 +434,7 @@ export default function Coach() {
   // STAR stories: brainstorming drafts for one job's 3 greatest needs.
   useEffect(() => {
     if (!threadId) return;
-    fetch(`/api/stories?thread_id=${encodeURIComponent(threadId)}`)
+    apiFetch(`/api/stories?thread_id=${encodeURIComponent(threadId)}`)
       .then((r) => (r.ok ? r.json() : Promise.reject()))
       .then((data) => setStorySets(data.story_sets || {}))
       .catch(() => {});
@@ -488,7 +499,7 @@ export default function Coach() {
     const stop = new AbortController();
     const timer = setTimeout(() => stop.abort(), 60000);
     try {
-      const r = await fetch("/api/jobs/fetch", {
+      const r = await apiFetch("/api/jobs/fetch", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ url: jdLink.trim() }),
@@ -520,15 +531,28 @@ export default function Coach() {
   }
 
   async function deleteJd(id) {
-    await fetch(`/api/jobs/${id}`, { method: "DELETE" });
+    await apiFetch(`/api/jobs/${id}`, { method: "DELETE" });
     loadJobs();
+  }
+
+  // Sign out: ends the Google sign-in on this browser (the next Continue with Google asks which account).
+  async function signOutNow() {
+    await account.fb.mod.signOut(account.fb.auth);
+    signedOut();
+  }
+
+  // After Sign out or Delete account: forget this tab's API keys too (a shared computer), then start clean.
+  function signedOut() {
+    tabSet(KEY_STORE.main, "");
+    tabSet(KEY_STORE.meaning, "");
+    window.location.assign("/coach");
   }
 
   async function testApiKey(key = apiKey, setResult = setKeyCheck) {
     setCheckingKey(true);
     setResult(null);
     try {
-      const r = await fetch("/api/coach/test-key", {
+      const r = await apiFetch("/api/coach/test-key", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ api_key: key }),
@@ -582,6 +606,13 @@ export default function Coach() {
       <aside className="coach-nav">
         <a href="/" className="coach-home">← Home</a>
         <p className="coach-brand">Career Companion</p>
+        {account && (
+          <p className="coach-meta coach-user">
+            Signed in: <strong>{account.user.email || account.user.displayName}</strong>
+            <br />
+            <button type="button" className="coach-link" onClick={() => setSection("settings")}>Account</button>
+          </p>
+        )}
         <nav aria-label="Career Companion sections">
           {SECTIONS.map((s) => (
             <button
@@ -612,7 +643,13 @@ export default function Coach() {
         </p>
       </aside>
 
-      <main className="coach-main">
+      {account && (
+        <div className="coach-corner">
+          <span className="coach-corner-email">{account.user.email || account.user.displayName}</span>
+          <button type="button" className="coach-signout" onClick={signOutNow}>Sign out</button>
+        </div>
+      )}
+      <main className={`coach-main${account ? " has-corner" : ""}`}>
         {needsKey && !apiKey && (
           <form className="coach-keybox" onSubmit={applyKey}>
             <p><strong>Enter your OpenRouter or Anthropic API key</strong> to use <strong>{chosenModel}</strong>.</p>
@@ -1052,6 +1089,7 @@ export default function Coach() {
         {section === "settings" && (
           <section>
             <h1>Settings</h1>
+            {account && <AccountPanel account={account} apiFetch={apiFetch} onSignedOut={signedOut} />}
             <fieldset className="coach-field">
               <legend>Model</legend>
               <select value={model} onChange={(e) => setModel(e.target.value)}>

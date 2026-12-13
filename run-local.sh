@@ -81,6 +81,6 @@ case "$MODE" in
     docker compose down -v; docker compose "${PROD[@]}" down -v ;;
   test)
     need_docker
-    docker run --rm -e UV_PROJECT_ENVIRONMENT=/tmp/venv -v "$PWD/backend:/src" -w /src python:3.12-slim sh -c "pip install -q uv && uv sync --frozen -q && uv run pytest -q" ;;
+    docker run --rm -e UV_PROJECT_ENVIRONMENT=/tmp/venv -e JOBS_DIR=/data/jobs -v "$PWD/backend:/src" -v "$PWD/data:/data:ro" -w /src python:3.12-slim sh -c "pip install -q uv && uv sync --frozen -q && uv run pytest -q" ;;
   *) sed -n '2,9p' "$0"; exit 1 ;;
 esac
