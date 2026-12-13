@@ -46,6 +46,7 @@ needs no `export`. Change that file if you ever deploy to another project.
 | Image storage | Artifact Registry repository `career-companion` | Artifact Registry page |
 | Cloud Shell folder | `~/cse642_option3_site` | where you run the script |
 | Sign-in | Google Identity Platform in the same project; on when the backend has `AUTH_PROJECT_ID` | `./deploy/cloudrun.sh auth` (section 5) |
+| Sign-in methods | **Google only** (chosen 2026-12-12). Email and password can be added any time | `AUTH_PROVIDERS` on the backend (section 5, "Sign-in methods") |
 
 None of these are secret: they only name things. The database password lives in Secret Manager only.
 
@@ -204,7 +205,8 @@ created by the backend itself on first use, so a deploy is enough for that one.
 ## 5. Sign-in (Google Identity Platform)
 
 Accounts so that each person has their own profile, resumes, roles and sessions. People sign in with
-**Google** or with **email and password** (they must verify their email first). Free up to 50,000
+**Google** (the default, and the only button shown). Email and password can be added later (step 2).
+Free up to 50,000
 monthly active users; there is no SMS or phone sign-in, so nothing is charged per message.
 
 How it works: the page signs people in with the Firebase JS SDK, then sends a short-lived ID token on
@@ -215,7 +217,10 @@ the account in their id, so one account can't open another's session (403). The 
 
 1. Console > **Identity Platform** (search for it) > **Enable Identity Platform** in project
    `cse642-final-option3`. Stay on the free tier: do not turn on multi-factor SMS.
-2. **Providers > Add a provider > Email / Password**: Enabled, *Allow passwordless login* off. Save.
+2. Optional, skip it for Google-only sign-in: **Providers > Add a provider > Email / Password**:
+   Enabled, *Allow passwordless login* off. Save. Then run step 7 as
+   `AUTH_PROVIDERS=google,password ./deploy/cloudrun.sh auth` so the page also shows the email form
+   (people must verify their email before they can sign in).
 3. **Providers > Add a provider > Google**: it asks for a **Web Client ID** and **Web Secret**.
    - Click **Configure screen** first and fill in the consent screen (app name "Career Companion",
      your email as support and developer contact; audience **External**; publish it to **In production**
@@ -237,11 +242,27 @@ the account in their id, so one account can't open another's session (403). The 
    ./deploy/cloudrun.sh auth        # paste the apiKey; give your email as admin
    ```
 
-   It turns on the Identity Toolkit API and sets `AUTH_PROJECT_ID`, `AUTH_API_KEY`, `AUTH_DOMAIN`
-   and `ADMIN_EMAILS` on the backend. Later deploys keep them. `./deploy/cloudrun.sh auth off` turns sign-in off.
-8. Open `/coach`: you should see the sign-in screen. Create an email account, open the verification
-   link, sign in. Then try **Continue with Google**. Settings > **Account** shows who you are, Sign out,
-   Change password, Delete account and (admins) the list of accounts.
+   It turns on the Identity Toolkit API and sets `AUTH_PROJECT_ID`, `AUTH_API_KEY`, `AUTH_DOMAIN`,
+   `ADMIN_EMAILS` and `AUTH_PROVIDERS` (default `google`) on the backend. Later deploys keep them. `./deploy/cloudrun.sh auth off` turns sign-in off.
+8. Open `/coach`: you should see the sign-in screen. Click **Continue with Google** (the first sign-in
+   creates the account). Settings > **Account** shows who you are, Sign out, Delete account and
+   (admins) the list of accounts. With email on, also try Create an account and the verification link.
+
+### Sign-in methods: Google, email and password, or both
+
+The page shows the methods listed in the backend setting `AUTH_PROVIDERS`. This deployment uses
+**Google only**. Each method must also be enabled in Identity Platform > **Providers**, or sign-in with it fails.
+
+| You want | In the console (Providers) | In Cloud Shell |
+|---|---|---|
+| Google only (current) | Google enabled | `AUTH_PROVIDERS=google ./deploy/cloudrun.sh auth` (the default) |
+| Google and email/password | Google and Email / Password enabled | `AUTH_PROVIDERS=google,password ./deploy/cloudrun.sh auth` |
+| Email/password only | Email / Password enabled | `AUTH_PROVIDERS=password ./deploy/cloudrun.sh auth` |
+
+Switching takes effect in a few seconds, with no redeploy (the command only changes the backend setting;
+it asks for the apiKey and admin emails again: press Enter to keep the current ones). Existing accounts keep working.
+With email on, the page also shows Create an account and Forgot password, and new email accounts must
+open a verification link before they can sign in. Locally, put the same line in `backend/.env`.
 
 If Google sign-in says `auth/unauthorized-domain`, the site's host is missing from step 4. If it says
 `redirect_uri_mismatch`, the redirect URI in step 3 is missing from the OAuth client.
@@ -268,6 +289,7 @@ Only if you want to see the sign-in screen locally, after steps 1 to 5 above are
    AUTH_PROJECT_ID=cse642-final-option3
    AUTH_API_KEY=AIza...            # the same key as step 5
    ADMIN_EMAILS=you@example.com    # optional: shows the accounts list in Settings > Account
+   AUTH_PROVIDERS=google           # or google,password (see "Sign-in methods")
    ```
 
 2. Identity Platform > Settings > Security > **Authorized domains**: add `localhost` for now.

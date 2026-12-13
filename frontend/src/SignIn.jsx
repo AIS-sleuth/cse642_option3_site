@@ -30,6 +30,8 @@ export function AuthGate({ children }) {
 
 function SignIn({ fb, unverified }) {
   const { auth, mod } = fb;
+  const withGoogle = fb.providers.includes("google");
+  const withEmail = fb.providers.includes("password"); // AUTH_PROVIDERS on the server
   const [email, setEmail] = useState(unverified?.email || "");
   const [password, setPassword] = useState("");
   const [mode, setMode] = useState("signin"); // signin | signup | reset
@@ -91,12 +93,12 @@ function SignIn({ fb, unverified }) {
         <h1>Career Companion</h1>
         <p>{mode === "signup" ? "Create your account." : mode === "reset" ? "Reset your password." : "Sign in to keep your profile, resumes and roles in your own account."}</p>
 
-        {mode !== "reset" && (
-          <>
-            <button type="button" className="auth-google" disabled={busy} onClick={google}>Continue with Google</button>
-            <p className="auth-or">or with email</p>
-          </>
+        {mode !== "reset" && withGoogle && (
+          <button type="button" className="auth-google" disabled={busy} onClick={google}>Continue with Google</button>
         )}
+        {!withEmail && note && <p role={note.ok ? "status" : "alert"} className={note.ok ? "coach-ok" : "coach-alert"}>{note.text}</p>}
+        {withEmail && <>
+        {withGoogle && mode !== "reset" && <p className="auth-or">or with email</p>}
         <label>Email<input className="coach-input" type="email" autoComplete="email" required value={email} onChange={(e) => setEmail(e.target.value)} /></label>
         {mode !== "reset" && (
           <label>Password<input className="coach-input" type="password" required minLength={mode === "signup" ? 8 : undefined}
@@ -112,6 +114,8 @@ function SignIn({ fb, unverified }) {
           {mode !== "signup" && <button type="button" className="coach-link" onClick={() => { setMode("signup"); setNote(null); }}>Create an account</button>}
           {mode !== "reset" && <button type="button" className="coach-link" onClick={() => { setMode("reset"); setNote(null); }}>Forgot password?</button>}
         </p>
+        </>}
+        {!withEmail && <small>First time? Continue with Google creates your account.</small>}
         <small>Your API keys are not part of your account: they stay in this browser tab only.</small>
       </form>
     </div>

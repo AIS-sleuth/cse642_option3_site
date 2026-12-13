@@ -53,7 +53,8 @@ def test_off_by_default(monkeypatch):
 
 def test_public_paths_and_401(client):
     cfg = client.get("/api/auth/config").json()
-    assert cfg == {"enabled": True, "projectId": "demo-project", "apiKey": "web-key", "authDomain": "demo-project.firebaseapp.com"}
+    assert cfg == {"enabled": True, "projectId": "demo-project", "apiKey": "web-key", "authDomain": "demo-project.firebaseapp.com",
+                   "providers": ["google"]}
     assert client.get("/api/health").status_code == 200
     assert client.get("/api/jobs").status_code == 401
     assert client.get("/api/jobs", headers=h("forged")).status_code == 401
@@ -139,3 +140,12 @@ def test_accounts_table_in_postgres(monkeypatch):
     assert any(a["user_id"] == "pg-alice" for a in acc.list())
     acc.delete("pg-alice")
     assert acc.get("pg-alice") is None
+
+
+def test_providers_setting(monkeypatch):
+    monkeypatch.setenv("AUTH_PROVIDERS", "google, password")
+    assert auth.providers() == ["google", "password"]
+    monkeypatch.setenv("AUTH_PROVIDERS", "password")
+    assert auth.providers() == ["password"]
+    monkeypatch.setenv("AUTH_PROVIDERS", "nonsense")
+    assert auth.providers() == ["google"]

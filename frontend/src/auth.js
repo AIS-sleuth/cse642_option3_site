@@ -13,7 +13,7 @@ export async function loadAuth() {
   const app = initializeApp({ apiKey: cfg.apiKey, authDomain: cfg.authDomain, projectId: cfg.projectId });
   const auth = mod.getAuth(app);
   await mod.setPersistence(auth, mod.browserLocalPersistence); // stay signed in on this browser until Sign out
-  fb = { auth, mod };
+  fb = { auth, mod, providers: cfg.providers || ["google"] };
   return fb;
 }
 

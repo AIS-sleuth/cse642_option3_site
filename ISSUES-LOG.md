@@ -48,6 +48,15 @@ step you run by hand), **Open**.
 | G9 | Deploy succeeded, but `/api/health` said `"db": false` while `"checkpointer": "postgres"`. | Logs (`./deploy/cloudrun.sh logs`) showed `EMAXCONNSESSION max clients reached in session mode - pool_size: 15`. Supabase's free Session pooler allows 15 connections; the backend opened two pools of 4 per server, so an old and a new server during a deploy (or two servers under load) used them all, and the health check's own connection was refused. | The checkpointer and the Store now share one pool per server, at most 3 connections and down to 1 when idle (`backend/app/career/graph.py`, `DB_POOL_MAX` to change). Health check timeout also raised to 5 s with the reason logged (`backend/app/storage.py`). | Fixed, verified 2026-12-11: `"db": true` after redeploy |
 | G10 | **Read from link** works locally but fails on the Cloud Run site for a LinkedIn job link; the profile works. | LinkedIn asks visitors from cloud data centers (Google Cloud addresses) to sign in, but lets home internet see public job pages. Confirmed with `curl` from Cloud Shell. Indeed and Glassdoor often do the same. The app doesn't sign in to sites, by design. | Paste the job text for LinkedIn, or use the company's own career page link ("Apply on company website"; Greenhouse, Lever and Workday pages usually work). The Jobs page now explains this next to Read from link, a redirect to a sign-in page (LinkedIn's `/authwall`) gives a clear "paste instead" message instead of reading the login page, and failures are logged as `[jobs/fetch] <site>: <reason>`. Also noted in README and DEPLOY.md. | Known limitation (explained on the site) |
 
+## Sign-in (accounts)
+
+| # | What happened | Cause | Fix | Status |
+|---|---|---|---|---|
+| A1 | No login: every visitor shared the same saved jobs, resumes and profile (`owner = "me"`). | The class starter had one shared owner. | Sign-in with Google Identity Platform (branch `auth`): the backend checks each request's sign-in token and makes the account the owner of all data; sessions are tied to the account; Settings > Account has Sign out and Delete account. On only when the backend has `AUTH_PROJECT_ID` (`./deploy/cloudrun.sh auth`). Setup steps: DEPLOY.md section 5. | Fixed in code; console setup pending |
+| A2 | Which sign-in methods to offer. | Google, email and password, or both. | **Google only** for now (chosen 2026-12-12): one button, Google handles passwords and email checks. Both are supported by the code: enable Email / Password in Identity Platform > Providers, then `AUTH_PROVIDERS=google,password ./deploy/cloudrun.sh auth`. Back to Google only: `AUTH_PROVIDERS=google ./deploy/cloudrun.sh auth`. No redeploy needed. | Decision |
+| A3 | Would sign-in make local testing hard? | | No: local runs have no `AUTH_PROJECT_ID`, so there is no sign-in locally (one shared user, as before) and the tests always run with sign-in off. Optional local sign-in: DEPLOY.md section 5, "Sign-in on your laptop". | Decision |
+| A4 | `.\run-local.ps1 test`: 11 job-matching tests failed ("assert 0 >= 8"). | The test container got only `backend/`, not `data/jobs` with the 8 demo postings. Not related to sign-in. | `run-local.ps1` / `run-local.sh` mount `data/` and set `JOBS_DIR`, like docker compose. | Fixed |
+
 ## Deployed
 
 - 2026-12-11: first deploy of branch `gcp-deploy` to project `cse642-final-option3`.
@@ -60,4 +69,4 @@ step you run by hand), **Open**.
 - Try `/coach` on the live site with a real key (profile, Read from link, Meaning match).
 - Push the latest laptop changes on `gcp-deploy` (`deploy/project.env`, the G3, G7, G8 and G9 fixes, this log), then `git pull && ./deploy/cloudrun.sh deploy` in Cloud Shell.
 - Custom domain (DEPLOY.md step 3) not set up yet.
-- There is no login: every visitor shares the same saved jobs (`owner = "me"`). Fine for a class demo; add auth before real users.
+- Sign-in (A1): deploy branch `auth`, do the console steps in DEPLOY.md section 5 (Google provider only), then `./deploy/cloudrun.sh auth`. Until then every visitor still shares the same data.

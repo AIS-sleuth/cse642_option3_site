@@ -53,7 +53,16 @@ def config() -> dict:
         "projectId": pid,
         "apiKey": os.getenv("AUTH_API_KEY", "").strip(),
         "authDomain": os.getenv("AUTH_DOMAIN", "").strip() or f"{pid}.firebaseapp.com",
+        "providers": providers(),
     }
+
+
+def providers() -> list[str]:
+    """Sign-in methods the page offers: AUTH_PROVIDERS, comma-separated, "google" and/or "password".
+    Google only by default: Google handles passwords, email checks and 2-step verification.
+    The method must also be turned on in Identity Platform > Providers."""
+    wanted = [p.strip().lower() for p in os.getenv("AUTH_PROVIDERS", "google").split(",")]
+    return [p for p in ("google", "password") if p in wanted] or ["google"]
 
 
 def current_user() -> dict | None:

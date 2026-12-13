@@ -191,33 +191,46 @@ cmd_domain() {
 # domains are set in the console (DEPLOY.md, "Sign-in"); this turns it on for the backend.
 # The web API key is asked for here and kept only in the Cloud Run setting, not in the repository:
 # it is not a secret (every visitor's browser gets it), but GitHub's secret scanning flags Google keys.
+# current_env NAME < service.json: the backend's current value of an env var (empty if unset).
+current_env() {
+  python3 -c 'import json, sys
+d = json.load(sys.stdin)
+env = (((d.get("spec") or {}).get("template") or {}).get("spec") or {}).get("containers", [{}])[0].get("env", [])
+print(next((e.get("value", "") for e in env if e.get("name") == sys.argv[1]), ""))' "$1"
+}
+
 cmd_auth() {
   if [[ "${2:-}" == "off" ]]; then
     gcloud run services update "$BACKEND" --region="$REGION" \
-      --remove-env-vars=AUTH_PROJECT_ID,AUTH_API_KEY,AUTH_DOMAIN,ADMIN_EMAILS
+      --remove-env-vars=AUTH_PROJECT_ID,AUTH_API_KEY,AUTH_DOMAIN,ADMIN_EMAILS,AUTH_PROVIDERS
     echo "Sign-in is off: /coach opens without an account again (one shared owner)."
     return
   fi
   [[ -n "$(service_url "$BACKEND")" ]] || { echo "Deploy first: ./deploy/cloudrun.sh setup" >&2; exit 1; }
   gcloud services enable identitytoolkit.googleapis.com
-  local current key domain admins
-  current="$(gcloud run services describe "$BACKEND" --region="$REGION" \
-    --format='value(spec.template.spec.containers[0].env)' 2>/dev/null || true)"
+  local current key domain admins new_admins
+  current="$(gcloud run services describe "$BACKEND" --region="$REGION" --format=json 2>/dev/null || echo '{}')"
   key="${AUTH_API_KEY:-}"
   if [[ -z "$key" ]]; then
     echo "Paste the apiKey from Identity Platform > Providers > Application setup details"
     read -r -p "(starts with AIza; Enter keeps the current one): " key
   fi
   if [[ -z "$key" ]]; then
-    key="$(sed -n "s/.*'name': 'AUTH_API_KEY', 'value': '\([^']*\)'.*/\1/p" <<<"$current")"
+    key="$(current_env AUTH_API_KEY <<<"$current")"
   fi
   [[ "$key" == AIza* ]] || { echo "That does not look like a Google API key (AIza...). Nothing changed." >&2; exit 1; }
   domain="${AUTH_DOMAIN:-${PROJECT_ID}.firebaseapp.com}"
   admins="${ADMIN_EMAILS:-}"
-  if [[ -z "$admins" ]]; then read -r -p "Admin email(s), comma-separated (can see the accounts list; Enter for none): " admins; fi
+  # Sign-in methods the page offers: google (default) or google,password (also turn on Email/Password in the console).
+  local providers="${AUTH_PROVIDERS:-google}"
+  if [[ -z "$admins" ]]; then
+    admins="$(current_env ADMIN_EMAILS <<<"$current")"
+    read -r -p "Admin email(s), comma-separated, can see the accounts list [${admins:-none}] (Enter keeps it): " new_admins
+    admins="${new_admins:-$admins}"
+  fi
   # ^|^ makes | the separator, so the commas in ADMIN_EMAILS stay inside the value.
   gcloud run services update "$BACKEND" --region="$REGION" \
-    --update-env-vars="^|^AUTH_PROJECT_ID=${PROJECT_ID}|AUTH_API_KEY=${key}|AUTH_DOMAIN=${domain}|ADMIN_EMAILS=${admins}"
+    --update-env-vars="^|^AUTH_PROJECT_ID=${PROJECT_ID}|AUTH_API_KEY=${key}|AUTH_DOMAIN=${domain}|ADMIN_EMAILS=${admins}|AUTH_PROVIDERS=${providers}"
   echo
   echo "Sign-in is on. Check: $(service_url "$BACKEND")/api/auth/config should say \"enabled\": true."
   echo "Open $(service_url "$FRONTEND")/coach: you should see the sign-in screen."
