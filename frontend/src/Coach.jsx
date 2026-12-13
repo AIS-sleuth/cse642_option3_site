@@ -611,8 +611,6 @@ export default function Coach({ account = null }) {
             Signed in: <strong>{account.user.email || account.user.displayName}</strong>
             <br />
             <button type="button" className="coach-link" onClick={() => setSection("settings")}>Account</button>
-            {" · "}
-            <button type="button" className="coach-link" onClick={signOutNow}>Sign out</button>
           </p>
         )}
         <nav aria-label="Career Companion sections">
@@ -645,7 +643,13 @@ export default function Coach({ account = null }) {
         </p>
       </aside>
 
-      <main className="coach-main">
+      {account && (
+        <div className="coach-corner">
+          <span className="coach-corner-email">{account.user.email || account.user.displayName}</span>
+          <button type="button" className="coach-signout" onClick={signOutNow}>Sign out</button>
+        </div>
+      )}
+      <main className={`coach-main${account ? " has-corner" : ""}`}>
         {needsKey && !apiKey && (
           <form className="coach-keybox" onSubmit={applyKey}>
             <p><strong>Enter your OpenRouter or Anthropic API key</strong> to use <strong>{chosenModel}</strong>.</p>

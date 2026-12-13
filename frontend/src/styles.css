@@ -131,3 +131,11 @@ button { margin-top: 0.6rem; padding: 0.5rem 1.1rem; font: inherit; background: 
 body::before, body::after { content: ""; position: fixed; left: 0; right: 0; height: var(--band-size); background: var(--band); z-index: 100; }
 body::before { top: 0; }
 body::after { bottom: 0; }
+
+/* Sign out, top right of /coach (signed in only): growth teal with white text, stays put while scrolling. */
+.coach-corner { position: fixed; top: calc(var(--band-size) + 0.8rem); right: 1.2rem; z-index: 50; display: flex; align-items: center; gap: 0.7rem; }
+.coach-corner-email { color: var(--muted); font-size: 0.9rem; background: var(--paper); padding: 0.2rem 0.4rem; }
+.coach-signout { margin: 0; background: var(--band); color: #fff; font-weight: 600; padding: 0.5rem 1.2rem; border-radius: 4px; box-shadow: 0 2px 6px rgba(0,0,0,.15); }
+.coach-signout:hover, .coach-signout:focus-visible { background: #0b5f58; }
+.coach-main.has-corner { padding-top: 4rem; }
+@media (max-width: 760px) { .coach-corner-email { display: none; } }
