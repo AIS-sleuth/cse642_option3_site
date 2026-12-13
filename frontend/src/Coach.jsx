@@ -535,6 +535,12 @@ export default function Coach({ account = null }) {
     loadJobs();
   }
 
+  // Sign out: ends the Google sign-in on this browser (the next Continue with Google asks which account).
+  async function signOutNow() {
+    await account.fb.mod.signOut(account.fb.auth);
+    signedOut();
+  }
+
   // After Sign out or Delete account: forget this tab's API keys too (a shared computer), then start clean.
   function signedOut() {
     tabSet(KEY_STORE.main, "");
@@ -602,8 +608,11 @@ export default function Coach({ account = null }) {
         <p className="coach-brand">Career Companion</p>
         {account && (
           <p className="coach-meta coach-user">
-            Signed in: <strong>{account.user.email || account.user.displayName}</strong>{" "}
+            Signed in: <strong>{account.user.email || account.user.displayName}</strong>
+            <br />
             <button type="button" className="coach-link" onClick={() => setSection("settings")}>Account</button>
+            {" · "}
+            <button type="button" className="coach-link" onClick={signOutNow}>Sign out</button>
           </p>
         )}
         <nav aria-label="Career Companion sections">

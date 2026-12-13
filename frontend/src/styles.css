@@ -114,3 +114,12 @@ button { margin-top: 0.6rem; padding: 0.5rem 1.1rem; font: inherit; background: 
 .auth-links { display: flex; flex-wrap: wrap; gap: 12px; margin: 0; }
 .coach-user { margin-top: 0; }
 .coach-danger { color: #fff; background: #b42318; border-color: #b42318; }
+
+/* Home page credit line */
+.credit { margin-top: 4rem; padding-top: 1.2rem; border-top: 1px solid var(--rule); color: var(--muted); }
+.credit p { margin: 0.2rem 0; }
+.credit a { color: var(--accent); }
+.page .cta { margin-top: 1.5rem; }
+.page .skill strong { font-size: 1.05rem; }
+.page .skill { grid-template-columns: 15rem 1fr; }
+@media (max-width: 560px) { .page .skill { grid-template-columns: 1fr; } }
