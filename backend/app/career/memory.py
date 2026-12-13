@@ -15,7 +15,12 @@ from . import jobs as job_store
 from .llm import CoachContext
 from .state import CareerState
 
-NAMESPACE = ("user", "local")
+NAMESPACE = ("user", "local")  # the one shared owner "me" (no sign-in): kept so existing data stays where it is
+
+
+def namespace(owner: str | None) -> tuple[str, ...]:
+    """Where one person's memories live in the Store: ("user", <uid>) when signed in, the old shared spot otherwise."""
+    return NAMESPACE if not owner or owner == "me" else ("user", owner)
 
 
 def _store(runtime: Runtime):
@@ -27,20 +32,21 @@ def recall(state: CareerState, runtime: Runtime[CoachContext]) -> dict:
     store = _store(runtime)
     if store is None or state.get("profile"):
         return {}
+    ns = namespace(getattr(runtime.context, "owner", None))
     update: dict = {}
-    profile = store.get(NAMESPACE, "profile")
+    profile = store.get(ns, "profile")
     if profile:
         update["profile"] = profile.value
-    source = store.get(NAMESPACE, "profile_source")
+    source = store.get(ns, "profile_source")
     if source:
         update["profile_resume_id"] = source.value.get("resume_id", "")
-    resumes = {i.value["job_id"]: i.value for i in store.search(NAMESPACE, limit=500) if i.key.startswith("resume:")}
-    cards = {i.value["job_id"]: i.value for i in store.search(NAMESPACE, limit=500) if i.key.startswith("interview:")}
+    resumes = {i.value["job_id"]: i.value for i in store.search(ns, limit=500) if i.key.startswith("resume:")}
+    cards = {i.value["job_id"]: i.value for i in store.search(ns, limit=500) if i.key.startswith("interview:")}
     if resumes:
         update["approved_resumes"] = resumes
     if cards:
         update["scorecards"] = cards
-    story_sets = {i.key.split(":", 1)[1]: i.value for i in store.search(NAMESPACE, limit=500) if i.key.startswith("stories:")}
+    story_sets = {i.key.split(":", 1)[1]: i.value for i in store.search(ns, limit=500) if i.key.startswith("stories:")}
     if story_sets:
         update["story_sets"] = story_sets
     return update
@@ -51,16 +57,17 @@ def remember(state: CareerState, runtime: Runtime[CoachContext]) -> dict:
     store = _store(runtime)
     if store is None:
         return {}
+    ns = namespace(getattr(runtime.context, "owner", None))
     if state.get("profile"):
-        store.put(NAMESPACE, "profile", state["profile"])
+        store.put(ns, "profile", state["profile"])
         if "profile_resume_id" in state:
-            store.put(NAMESPACE, "profile_source", {"resume_id": state["profile_resume_id"]})
+            store.put(ns, "profile_source", {"resume_id": state["profile_resume_id"]})
     for job_id, resume in (state.get("approved_resumes") or {}).items():
-        store.put(NAMESPACE, f"resume:{job_id}", resume)
+        store.put(ns, f"resume:{job_id}", resume)
     for job_id, card in (state.get("scorecards") or {}).items():
-        store.put(NAMESPACE, f"interview:{job_id}", card)
+        store.put(ns, f"interview:{job_id}", card)
     for job_id, story_set in (state.get("story_sets") or {}).items():
-        store.put(NAMESPACE, f"stories:{job_id}", story_set)
+        store.put(ns, f"stories:{job_id}", story_set)
     return {}
 
 

@@ -103,3 +103,14 @@ button { margin-top: 0.6rem; padding: 0.5rem 1.1rem; font: inherit; background: 
 .coach-current { margin-left: 0.5rem; padding: 0.05rem 0.45rem; border-radius: 999px; font-size: 0.75rem; font-weight: 600; background: var(--accent, #2f6f4f); color: #fff; white-space: nowrap; }
 .coach-compare summary { cursor: pointer; color: var(--accent); }
 .coach-compare ol { margin: 0.2rem 0 0; padding-left: 1.2rem; }
+
+/* Sign-in (Google Identity Platform) */
+.auth-page { min-height: 100vh; display: grid; place-items: center; padding: 24px; }
+.auth-card { width: min(420px, 100%); display: grid; gap: 12px; padding: 28px; border: 1px solid var(--rule); border-radius: 12px; background: #fff; box-shadow: 0 6px 24px rgba(0,0,0,.06); }
+.auth-card h1 { margin: 0; }
+.auth-card label { display: grid; gap: 4px; font-weight: 600; }
+.auth-google { font-weight: 600; }
+.auth-or { margin: 0; text-align: center; color: #667; font-size: .9em; }
+.auth-links { display: flex; flex-wrap: wrap; gap: 12px; margin: 0; }
+.coach-user { margin-top: 0; }
+.coach-danger { color: #fff; background: #b42318; border-color: #b42318; }

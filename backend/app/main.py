@@ -3,7 +3,6 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
-import uuid  # noqa: E402
 
 import anthropic  # noqa: E402
 import httpx  # noqa: E402
@@ -18,7 +17,8 @@ from urllib.parse import urlsplit  # noqa: E402
 import os  # noqa: E402
 
 from .career.graph import compile_with_memory, postgres_checkpointer, postgres_store  # noqa: E402
-from .career.memory import NAMESPACE  # noqa: E402
+from .career.memory import namespace  # noqa: E402
+from . import auth  # noqa: E402
 from .career import jobs as job_store  # noqa: E402
 from .career import resumes as resume_store  # noqa: E402
 from .career.fetch_job import fetch_job_text  # noqa: E402
@@ -26,6 +26,10 @@ from .career.llm import CoachContext, load_models, usage_summary, verify_api_key
 from .inference import llm_mode, stream_answer  # noqa: E402
 
 app = FastAPI(title="CSE 642 skeleton")
+accounts = auth.Accounts(os.getenv("DATABASE_URL") or None)
+# Sign-in (Google Identity Platform): on when AUTH_PROJECT_ID is set. Every /api call then needs a valid
+# ID token, and the signed-in user's id replaces any `owner` the page sends (see app/auth.py).
+app.add_middleware(auth.AuthMiddleware, on_user=lambda user: accounts.touch(user))
 
 
 @app.get("/api/health")
@@ -122,7 +126,7 @@ def _reply(thread_id: str, values: dict, ctx: CoachContext | None = None, seen: 
         "profile_resume_id": values.get("profile_resume_id", ""),
         "errors": errors[seen:] if seen is not None else [],
         "target_roles": values.get("target_roles", []),
-        "best_resumes": _best_resumes(values.get("target_roles", []), ctx.owner if ctx else "me"),
+        "best_resumes": _best_resumes(values.get("target_roles", []), ctx.owner if ctx else auth.current_owner()),
         "training_plan": values.get("training_plan", []),
         "approved_resumes": values.get("approved_resumes", {}),
         "scorecards": values.get("scorecards", {}),
@@ -219,7 +223,7 @@ def _openrouter_error(response, ctx: CoachContext) -> str:
 
 @app.post("/api/coach")
 def coach(turn: CoachTurn) -> dict:
-    thread_id = turn.thread_id or str(uuid.uuid4())
+    thread_id = turn.thread_id or _new_thread(turn.owner)
     update: dict = {"intake_answers": [turn.answer] if turn.answer is not None else [], "request": "intake"}
     if turn.resume_text.strip():
         update["resume_text"] = turn.resume_text
@@ -584,7 +588,7 @@ EXPORT_VERSION = 1
 @app.get("/api/export")
 def export_data(owner: str = "me") -> dict:
     """Everything worth keeping, as one JSON file: profile, saved JDs, approved resumes, scorecards."""
-    items = {i.key: i.value for i in coach_store.search(NAMESPACE, limit=1000)}
+    items = {i.key: i.value for i in coach_store.search(namespace(owner), limit=1000)}
     return {
         "app": "career-companion",
         "version": EXPORT_VERSION,
@@ -618,24 +622,25 @@ def import_data(data: ImportFile) -> dict:
     if data.app != "career-companion" or data.version > EXPORT_VERSION:
         raise HTTPException(400, "This is not a Career Companion export this version can read.")
     ctx = CoachContext(owner=data.owner)
+    ns = namespace(data.owner)
     saved = 0
     for job in data.jobs:
         if (job.get("text") or "").strip():
             job_store.save_job(job["text"], ctx)
             saved += 1
     if data.profile:
-        coach_store.put(NAMESPACE, "profile", data.profile)
-        coach_store.put(NAMESPACE, "profile_source", {"resume_id": data.profile_resume_id})
+        coach_store.put(ns, "profile", data.profile)
+        coach_store.put(ns, "profile_source", {"resume_id": data.profile_resume_id})
     for r in data.approved_resumes:
-        coach_store.put(NAMESPACE, f"resume:{r['job_id']}", r)
+        coach_store.put(ns, f"resume:{r['job_id']}", r)
     for c in data.scorecards:
-        coach_store.put(NAMESPACE, f"interview:{c['job_id']}", c)
+        coach_store.put(ns, f"interview:{c['job_id']}", c)
     for r in data.resumes:
         if (r.get("text") or "").strip():
             resume_store.save_resume(r["text"], ctx, r.get("name", ""), r.get("filename", ""))
     for st in data.story_sets:
         if (st.get("job") or {}).get("job_id"):
-            coach_store.put(NAMESPACE, f"stories:{st['job']['job_id']}", st)
+            coach_store.put(ns, f"stories:{st['job']['job_id']}", st)
     return {"jobs": saved, "approved_resumes": len(data.approved_resumes), "scorecards": len(data.scorecards),
             "story_sets": len(data.story_sets), "resumes": len(data.resumes), "profile": bool(data.profile)}
 
@@ -652,9 +657,9 @@ class RecallTurn(BaseModel):
 def coach_recall(turn: RecallTurn) -> dict:
     """A new session that starts from what the Store remembers: recall loads your profile, approved
     resumes and scorecards into a new thread, then the Jobs section matches again."""
-    if not coach_store.get(NAMESPACE, "profile"):
+    if not coach_store.get(namespace(turn.owner), "profile"):
         raise HTTPException(404, "Nothing remembered yet: build your profile first.")
-    thread_id = str(uuid.uuid4())
+    thread_id = _new_thread(turn.owner)
     cfg = {"configurable": {"thread_id": thread_id}}
     ctx = CoachContext(model=turn.model, openrouter_api_key=turn.api_key, embedding_api_key=turn.embed_key, retriever=turn.retriever, owner=turn.owner)
     out = _run(lambda: coach_graph.invoke({"request": "match"}, cfg, context=ctx), ctx)
@@ -662,7 +667,79 @@ def coach_recall(turn: RecallTurn) -> dict:
 
 
 @app.get("/api/memory")
-def memory(thread_id: str | None = None) -> dict:
+def memory(thread_id: str | None = None, owner: str = "me") -> dict:
     """What the Store remembers, for a new session: the page recalls it on open."""
-    items = {i.key: i.value for i in coach_store.search(NAMESPACE, limit=1000)}
-    return {"profile": items.get("profile"), "keys": sorted(items)}
+    items = {i.key: i.value for i in coach_store.search(namespace(owner), limit=1000)}
+    return {"profile": items.get("profile"), "keys": sorted(k for k in items if not k.startswith("thread:"))}
+
+
+# ---------- Accounts (sign-in with Google Identity Platform; see app/auth.py) ----------
+
+def _new_thread(owner: str) -> str:
+    """A new LangGraph thread for this person, recorded in their Store space so Delete account can find it."""
+    thread_id = auth.new_thread_id()
+    try:
+        coach_store.put(namespace(owner), f"thread:{thread_id}", {"thread_id": thread_id})
+    except Exception as e:
+        logging.getLogger("uvicorn.error").warning("[account] thread not recorded: %s", type(e).__name__)
+    return thread_id
+
+
+@app.get("/api/auth/config")
+def auth_config() -> dict:
+    """What the page needs to show sign-in (public: the project id and web API key only name the project)."""
+    return auth.config()
+
+
+@app.get("/api/account")
+def account(owner: str = "me") -> dict:
+    """The signed-in person's account, and what the app holds for them."""
+    user = auth.current_user()
+    if user is None:
+        return {"signed_in": False, "auth": auth.enabled()}
+    row = accounts.get(user["uid"]) or {}
+    return {
+        "signed_in": True, "auth": True, "uid": user["uid"], "email": user["email"], "name": user["name"],
+        "provider": user["provider"], "email_verified": user["email_verified"], "role": row.get("role", "user"),
+        "created_at": row.get("created_at"), "last_seen_at": row.get("last_seen_at"),
+        "saved_jobs": len(job_store.store().list(owner)), "saved_resumes": len(resume_store.store().list(owner)),
+    }
+
+
+@app.delete("/api/account")
+def delete_account(owner: str = "me") -> dict:
+    """Delete everything the app holds for the signed-in person: saved jobs and resumes, their Store
+    memories, their LangGraph threads (checkpoints) and the accounts row. The page then deletes the
+    sign-in itself (Firebase deleteUser), which needs a recent sign-in."""
+    user = auth.current_user()
+    if user is None:
+        raise HTTPException(400, "Sign-in is off on this server, so there is no account to delete.")
+    gone = {"jobs": 0, "resumes": 0, "memories": 0, "threads": 0}
+    for job in job_store.store().list(owner):
+        gone["jobs"] += bool(job_store.store().delete(owner, job["job_id"]))
+    for cv in resume_store.store().list(owner):
+        gone["resumes"] += bool(resume_store.store().delete(owner, cv["resume_id"]))
+    ns = namespace(owner)
+    for item in coach_store.search(ns, limit=10_000):
+        if item.key.startswith("thread:"):
+            try:
+                coach_graph.checkpointer.delete_thread(item.value["thread_id"])
+                gone["threads"] += 1
+            except Exception as e:
+                logging.getLogger("uvicorn.error").warning("[account] thread not deleted: %s", type(e).__name__)
+        coach_store.delete(ns, item.key)
+        gone["memories"] += 1
+    accounts.delete(user["uid"])
+    logging.getLogger("uvicorn.error").info("[account] deleted %s: %s", user["uid"], gone)
+    return {"deleted": True, **gone}
+
+
+@app.get("/api/admin/accounts")
+def admin_accounts() -> dict:
+    """For admins (ADMIN_EMAILS): who has an account and when they were last seen. No user data."""
+    user = auth.current_user()
+    row = accounts.get(user["uid"]) if user else None
+    if not row or row.get("role") != "admin":
+        raise HTTPException(403, "Admins only.")
+    rows = accounts.list()
+    return {"count": len(rows), "accounts": rows}
